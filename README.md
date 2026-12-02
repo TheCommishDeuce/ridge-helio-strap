@@ -27,16 +27,22 @@ history.
 ## What you get
 
 - **Today**: strain, recovery and sleep as rings, last night's vitals against your own
-  usual, the day's heart rate, stress and steps, and an hour-by-hour timeline. Steps follow
-  you live while the screen is open.
+  usual, the day's heart rate, stress and steps, and an hour-by-hour timeline, in the order
+  that fits the time of day. Steps follow you live while the screen is open. Optional weather
+  for where you are. Swipe between days.
 - **Energy**: a body battery from 0 to 100, minute by minute, with what filled and drained it.
 - **Sleep**: any recent night with its stages, sleep health and vitals through the night.
 - **Fitness**: training load against its range, a training calendar, and each workout's
   strain, zones and load. Add a session the strap missed, picking its times on the day's
   heart rate, edit one it got wrong or hide a false detection; a workout the strap detects by itself is announced after the next sync.
-  A short, easy walk the strap filed as a workout is left out.
+  A short, easy walk the strap filed as a workout is left out. Personal records place each
+  workout, walk, ride and gym session among your past year's.
+- **Trends**: each metric over a day, a week, a month, 3 months, 6 months or a year, against
+  your usual range.
 - **Biology and Journal**: biological age from your habits, and a log for caffeine, alcohol
   and weight.
+- **Your choice of what you see**: hide Today's cards or single metrics; see where each number
+  comes from.
 - **Strap**: battery, the strap's own alarms, and its heart-rate, sleep, stress, SpO₂ and
   workout-detection settings, each written to the strap and read back.
 - **Integrations, all optional** (Settings → Integrations):
@@ -45,7 +51,7 @@ history.
   - **[openGym](https://github.com/DuarteSantos8/openGym)**: your gym sessions on Fitness,
     with the strap's heart rate through each exercise and set. Read-only.
   - **[Dawarich](https://github.com/Freika/dawarich)**: your walks, runs and rides on a map
-    with the heart rate through them. Read-only; Ridge itself never records location.
+    with the heart rate through them. Read-only; Ridge itself never records where you go.
 - **Honest numbers**: a metric that lacks the data it needs is withheld and says why, never
   shown as a zero or a guess. Every formula and source is in
   [`docs/spec/02-science.md`](docs/spec/02-science.md).

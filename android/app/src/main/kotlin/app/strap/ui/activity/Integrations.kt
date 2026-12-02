@@ -133,6 +133,8 @@ fun GymSessionScreen(api: Reader, names: ExerciseNames, id: String, onWorkout: (
     var hr by remember { mutableStateOf<List<TimedValue>>(emptyList()) }
     var detail by remember { mutableStateOf<WorkoutDetail?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var records by remember { mutableStateOf(GymRecords(emptyList(), emptyMap())) }
+    var history by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(id) {
         try {
             val g = api.gymSession(id)
@@ -142,6 +144,7 @@ fun GymSessionScreen(api: Reader, names: ExerciseNames, id: String, onWorkout: (
                 detail = api.windowDetail(g.start, g.end)
                 val day = g.start.atZone(ZoneId.systemDefault()).toLocalDate()
                 pieces = Covering.inside(api.workouts(day, day), g.start, g.end)
+                records = gymPlacings(api, g)
             }
             error = if (g == null) "This session is no longer in openGym." else null
         } catch (e: ApiException) {
@@ -150,6 +153,7 @@ fun GymSessionScreen(api: Reader, names: ExerciseNames, id: String, onWorkout: (
     }
     val g = session ?: return Loading(error)
     val c = LocalMetricColors.current
+    history?.let { ex -> ExerciseHistorySheet(api, ex, names.of(ex)) { history = null } }
     val byMinute = hr.associate { it.at.truncatedTo(ChronoUnit.MINUTES) to it.value }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -183,13 +187,16 @@ fun GymSessionScreen(api: Reader, names: ExerciseNames, id: String, onWorkout: (
                 }
             }
         }
+        if (records.session.isNotEmpty()) item { RecordsCard(records.session, "your gym sessions") }
         strapPieces(pieces, onWorkout)
         g.entries.forEach { e ->
             item {
-                RidgeCard(spacing = 6.dp) {
+                // Tapping the exercise opens its history across sessions.
+                RidgeCard(spacing = 6.dp, onClick = { history = e.exercise }) {
                     val during = e.span?.let { (a, b) -> hr.filter { !it.at.isBefore(a.minusSeconds(60)) && !it.at.isAfter(b) }.map { it.value } }.orEmpty()
                     CardHeader(names.of(e.exercise), during.takeIf { it.isNotEmpty() }?.let { "avg ${it.average().roundToInt()} · max ${it.max().roundToInt()} bpm" },
-                        icon = Icons.Rounded.FitnessCenter, tone = c.strainTone)
+                        chevron = true, icon = Icons.Rounded.FitnessCenter, tone = c.strainTone)
+                    records.exercises[e.exercise]?.let { PlacingChips(it) }
                     e.sets.forEachIndexed { i, s ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Subtle("${i + 1}", Modifier.width(24.dp), RidgeType.body)
@@ -231,6 +238,7 @@ fun TrackScreen(api: Reader, day: LocalDate, id: Long, onWorkout: (Workout) -> U
     var hr by remember { mutableStateOf<List<TimedValue>>(emptyList()) }
     var detail by remember { mutableStateOf<WorkoutDetail?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var records by remember { mutableStateOf<List<Placing>>(emptyList()) }
     LaunchedEffect(day, id) {
         try {
             val shown = api.tracks(day).filter { id == ALL_TRACKS || it.id == id }
@@ -245,6 +253,8 @@ fun TrackScreen(api: Reader, day: LocalDate, id: Long, onWorkout: (Workout) -> U
             error = e.message
         }
     }
+    // Records need the past year's tracks: read after the track is up, so they never hold it back.
+    LaunchedEffect(tracks) { tracks?.singleOrNull()?.let { records = trackPlacings(api, it) } }
     val ts = tracks?.takeIf { it.isNotEmpty() } ?: return Loading(error)
     val c = LocalMetricColors.current
     val one = ts.singleOrNull()
@@ -270,6 +280,7 @@ fun TrackScreen(api: Reader, day: LocalDate, id: Long, onWorkout: (Workout) -> U
             }
         }
         if (one != null) {
+            if (records.isNotEmpty()) item { RecordsCard(records, "your ${poolName(one.moved)} in Dawarich") }
             item {
                 RidgeCard(spacing = 10.dp) {
                     CardHeader("Heart rate", "per minute", icon = Icons.Rounded.MonitorHeart, tone = c.heartTone)

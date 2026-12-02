@@ -178,77 +178,80 @@ fun BiologyScreen(api: Reader, owner: Owner, refreshKey: Any?, onSleep: () -> Un
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var chart by remember { mutableStateOf<Marker?>(null) }
     chart?.let { m -> m.daily?.let { rows -> DailyChartSheet(m.label, m.unit, rows, d.day, m.tone(c), { m.format.format(it) }) { chart = null } } }
+    val showAge = app.strap.ui.settings.LocalShown.current.metric(app.strap.ui.settings.Metric.BIO_AGE)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val now = d.history.lastOrNull()?.second
-        if (now == null) {
+        val now = d.history.lastOrNull()?.second.takeIf { showAge }
+        if (now == null && showAge) {
             item { RidgeCard { Subtle(d.withheld ?: "Not computed yet.") } }
             return@LazyColumn
         }
-        val younger = now.age - now.chronological < 0.5
-        val tone = if (younger) r.zoneGreen else r.zoneYellow
-        val asOf = d.history.last().first.format(DateTimeFormatter.ofPattern("d MMM"))
-        item {
-            RidgeCard(spacing = 6.dp) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Subtle("Biological age · as of $asOf" + if (now.early) " · early estimate" else "", style = RidgeType.caption)
-                    Text("${now.low.roundToInt()}–${now.high.roundToInt()}", fontSize = 52.sp, lineHeight = 58.sp, style = RidgeType.body)
-                    Text(versus(now), style = RidgeType.label, color = tone,
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(tone.copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 4.dp))
-                    Subtle(
-                        if (now.early) "From the weeks there are so far; it firms up over six months of wear."
-                        else "From your last six months, against the typical person your age and sex.",
-                        Modifier.padding(top = 6.dp), RidgeType.caption,
-                    )
-                }
-                if (d.history.size >= 2) {
-                    AgeLine(d.history.map { it.second.age }, now.chronological, tone)
-                    Row(Modifier.fillMaxWidth()) {
-                        Subtle(d.history.first().first.format(DateTimeFormatter.ofPattern("d MMM")), Modifier.weight(1f), RidgeType.caption)
-                        Subtle(asOf, style = RidgeType.caption)
+        if (now != null) {
+            val younger = now.age - now.chronological < 0.5
+            val tone = if (younger) r.zoneGreen else r.zoneYellow
+            val asOf = d.history.last().first.format(DateTimeFormatter.ofPattern("d MMM"))
+            item {
+                RidgeCard(spacing = 6.dp) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Subtle("Biological age · as of $asOf" + if (now.early) " · early estimate" else "", style = RidgeType.caption)
+                        Text("${now.low.roundToInt()}–${now.high.roundToInt()}", fontSize = 52.sp, lineHeight = 58.sp, style = RidgeType.body)
+                        Text(versus(now), style = RidgeType.label, color = tone,
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(tone.copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 4.dp))
+                        Subtle(
+                            if (now.early) "From the weeks there are so far; it firms up over six months of wear."
+                            else "From your last six months, against the typical person your age and sex.",
+                            Modifier.padding(top = 6.dp), RidgeType.caption,
+                        )
+                    }
+                    if (d.history.size >= 2) {
+                        AgeLine(d.history.map { it.second.age }, now.chronological, tone)
+                        Row(Modifier.fillMaxWidth()) {
+                            Subtle(d.history.first().first.format(DateTimeFormatter.ofPattern("d MMM")), Modifier.weight(1f), RidgeType.caption)
+                            Subtle(asOf, style = RidgeType.caption)
+                        }
                     }
                 }
             }
-        }
-        item { SectionTitle("What moves it") }
-        item {
-            val i = now.inputs
-            fun open(metric: String) = { chart = d.markers.firstOrNull { it.daily != null && it.label == metric } }
-            val rows = listOfNotNull(
-                now.part(Term.RESTING_HR)?.let { p ->
-                    Habit(Icons.Rounded.FavoriteBorder, c.heartTone, "Resting heart rate", p.shown, "Nightly low, median" to "${i.sleepingRhr.roundToInt()} bpm", null,
-                        open("Resting HR baseline"))
-                },
-                now.part(Term.STEPS)?.let { p ->
-                    Habit(Icons.Rounded.DirectionsWalk, c.stepsTone, "Steps", p.shown, "A day, on days worn 10 h" to "%,d".format(i.steps.roundToInt()),
-                        "Aim for" to "8,000–10,000", { chart = d.steps })
-                },
-                now.part(Term.REGULARITY)?.let { p ->
-                    Habit(Icons.Rounded.Schedule, c.sleepTone, "Sleep regularity", p.shown, "Weekly SRI, average" to "${i.sri.roundToInt()}", null, onSleep)
-                },
-                now.part(Term.SHORT_SLEEP)?.let { p ->
-                    Habit(Icons.Rounded.Bedtime, c.sleepTone, "Time asleep", p.shown, "A night, average" to hm(i.asleepMin), "Aim for" to "at least 6h 30m", onSleep)
-                },
-                now.part(Term.STRENGTH)?.let { p ->
-                    Habit(Icons.Rounded.FitnessCenter, c.strainTone, "Strength training", p.shown, "Strength and core workouts" to "${i.strengthMinPerWeek.roundToInt()} min a week",
-                        "Aim for" to "40 min a week", null)
-                },
-            )
-            RidgeCard(spacing = 4.dp) {
-                rows.forEachIndexed { k, h ->
-                    if (k > 0) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(r.surface3))
-                    Biomarker(h, r)
-                }
-                if (now.fitnessCapped) Subtle("Resting heart rate and steps together move it by 3 years at most.", Modifier.padding(top = 6.dp), RidgeType.caption)
-            }
-        }
-        item {
-            RidgeCard {
-                Subtle(
-                    "Each habit is scored against the typical person your age and sex, by how much it moves the risk of dying in large studies, " +
-                        "turned into years and shrunk by 40 %, because those studies didn't allow for each other. Strength only ever takes years off and " +
-                        "short sleep only ever adds them. It's an estimate for insight, not a medical measurement, so it is shown as a range in whole years.",
-                    style = RidgeType.caption,
+            item { SectionTitle("What moves it") }
+            item {
+                val i = now.inputs
+                fun open(metric: String) = { chart = d.markers.firstOrNull { it.daily != null && it.label == metric } }
+                val rows = listOfNotNull(
+                    now.part(Term.RESTING_HR)?.let { p ->
+                        Habit(Icons.Rounded.FavoriteBorder, c.heartTone, "Resting heart rate", p.shown, "Nightly low, median" to "${i.sleepingRhr.roundToInt()} bpm", null,
+                            open("Resting HR baseline"))
+                    },
+                    now.part(Term.STEPS)?.let { p ->
+                        Habit(Icons.Rounded.DirectionsWalk, c.stepsTone, "Steps", p.shown, "A day, on days worn 10 h" to "%,d".format(i.steps.roundToInt()),
+                            "Aim for" to "8,000–10,000", { chart = d.steps })
+                    },
+                    now.part(Term.REGULARITY)?.let { p ->
+                        Habit(Icons.Rounded.Schedule, c.sleepTone, "Sleep regularity", p.shown, "Weekly SRI, average" to "${i.sri.roundToInt()}", null, onSleep)
+                    },
+                    now.part(Term.SHORT_SLEEP)?.let { p ->
+                        Habit(Icons.Rounded.Bedtime, c.sleepTone, "Time asleep", p.shown, "A night, average" to hm(i.asleepMin), "Aim for" to "at least 6h 30m", onSleep)
+                    },
+                    now.part(Term.STRENGTH)?.let { p ->
+                        Habit(Icons.Rounded.FitnessCenter, c.strainTone, "Strength training", p.shown, "Strength and core workouts" to "${i.strengthMinPerWeek.roundToInt()} min a week",
+                            "Aim for" to "40 min a week", null)
+                    },
                 )
+                RidgeCard(spacing = 4.dp) {
+                    rows.forEachIndexed { k, h ->
+                        if (k > 0) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(r.surface3))
+                        Biomarker(h, r)
+                    }
+                    if (now.fitnessCapped) Subtle("Resting heart rate and steps together move it by 3 years at most.", Modifier.padding(top = 6.dp), RidgeType.caption)
+                }
+            }
+            item {
+                RidgeCard {
+                    Subtle(
+                        "Each habit is scored against the typical person your age and sex, by how much it moves the risk of dying in large studies, " +
+                            "turned into years and shrunk by 40 %, because those studies didn't allow for each other. Strength only ever takes years off and " +
+                            "short sleep only ever adds them. It's an estimate for insight, not a medical measurement, so it is shown as a range in whole years.",
+                        style = RidgeType.caption,
+                    )
+                }
             }
         }
         if (d.markers.isNotEmpty()) {

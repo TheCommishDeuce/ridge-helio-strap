@@ -35,6 +35,8 @@ class StrapApp : Application() {
     val openGym: OpenGymSync by lazy { OpenGymSync(store, vault) }
     val exerciseNames: ExerciseNames by lazy { ExerciseNames(this) { openGym.customNames() } }
     val dawarich: Dawarich by lazy { Dawarich(vault) }
+    val weather: app.strap.integrations.Weather by lazy { app.strap.integrations.Weather(this) }
+    val visibility: app.strap.ui.settings.Visibility by lazy { app.strap.ui.settings.Visibility(this) }
 
     /** Ridge's days written to Health Connect (D45), when turned on in Settings. */
     val healthConnect: HealthConnect by lazy { HealthConnect(this, store, science, owner) }
@@ -69,6 +71,7 @@ class StrapApp : Application() {
         science.onDerived = { from -> healthConnect.touched(from); exportHealth() }
         restore // wires the one-time backfill of the server's history into the science
         app.strap.ui.widget.WidgetUpdater.watch(this)
+        app.strap.ui.shell.Shortcut.publish(this)
     }
     val syncRunner: SyncRunner by lazy { SyncRunner(this, store, vault, alarms) }
 

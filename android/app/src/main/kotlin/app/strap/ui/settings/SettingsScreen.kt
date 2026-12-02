@@ -20,6 +20,8 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Watch
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,7 +58,7 @@ private data class Item(val icon: ImageVector, val title: String, val detail: St
 /** The gear (D27): what is set up, a way to change it, and the raw diagnostics only under Advanced. */
 @Composable
 fun SettingsScreen(app: StrapApp, onChangeStrap: () -> Unit, onChangeServer: () -> Unit, onDiagnostics: () -> Unit, onBackground: () -> Unit, onProfile: () -> Unit,
-    onOpenGym: () -> Unit, onDawarich: () -> Unit, onHealthConnect: () -> Unit) {
+    onOpenGym: () -> Unit, onDawarich: () -> Unit, onHealthConnect: () -> Unit, onSources: () -> Unit, onWeather: () -> Unit) {
     val links = LocalUriHandler.current
     val sync by app.syncRunner.state.collectAsStateWithLifecycle()
     // Re-read when a sync changes state: it may have finished, or uploaded the outbox.
@@ -118,6 +120,11 @@ fun SettingsScreen(app: StrapApp, onChangeStrap: () -> Unit, onChangeServer: () 
         ))
         Section("You", listOf(
             Item(Icons.Outlined.Person, "Profile", profileSummary(profile, weights), onClick = onProfile),
+        ))
+        val weather = remember { app.weather.settings() }
+        Section("What you see", listOf(
+            Item(Icons.Outlined.Visibility, "Sources and what you see", "Where each number comes from; hide cards and metrics", onClick = onSources),
+            Item(Icons.Outlined.WbSunny, "Weather", if (weather.on) "On Today · ${weather.precision.label.lowercase()} location" else "Off", onClick = onWeather),
         ))
         Section("About", listOf(
             Item(Icons.Outlined.Info, "Ridge ${BuildConfig.VERSION_NAME}", "Free software, AGPL-3.0. Source code and licences", external = true) { links.openUri(SOURCE) },

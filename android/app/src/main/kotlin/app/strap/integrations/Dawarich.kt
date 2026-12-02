@@ -291,9 +291,29 @@ class Dawarich(private val vault: KeyVault) {
         return tracks
     }
 
+    private var history: Cached? = null
+    private var historyKey: Pair<Instant, Instant>? = null
+
+    /**
+     * The walks, runs and rides that started in [from, until), joined but uncut and without their
+     * fixes: one paged request, kept an hour. For records only, so Dawarich's own distance and
+     * mode stand for each.
+     */
+    suspend fun history(from: Instant, until: Instant): List<Track> {
+        val link = vault.loadDawarich() ?: return emptyList()
+        lock.withLock {
+            history?.takeIf { historyKey == (from to until) && Duration.between(it.at, Instant.now()) < Duration.ofHours(1) }?.let { return it.tracks }
+        }
+        val tracks = fetch(link, from, until).filter { it.mode in DawarichFormat.SHOWN && !it.start.isBefore(from) && it.start.isBefore(until) }
+            .sortedBy { it.start }.let(DawarichFormat::join)
+        lock.withLock { history = Cached(Instant.now(), tracks); historyKey = from to until }
+        return tracks
+    }
+
     fun forget() {
         vault.forgetDawarich()
         cache.clear()
+        history = null
     }
 
     /** A day still running changes as the tracker uploads; a past one hardly ever. */

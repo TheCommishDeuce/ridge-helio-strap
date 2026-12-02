@@ -136,12 +136,18 @@ private const val WALKS_LISTED_DAYS = 7L
 
 @Composable
 fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, onGym: (GymSession) -> Unit, onTrack: (LocalDate, Long) -> Unit,
-    day: LocalDate, onDay: (LocalDate) -> Unit, actions: SessionActions? = null) {
+    day: LocalDate, onDay: (LocalDate) -> Unit, actions: SessionActions? = null, addNow: Boolean = false, onAddOpened: () -> Unit = {}) {
     var data by remember { mutableStateOf<FitnessData?>(null) }
     var hidden by remember { mutableStateOf<List<strap.science.SessionOverlay>>(emptyList()) }
     var walks by remember { mutableStateOf<List<strap.science.Workout>>(emptyList()) }
     var possible by remember { mutableStateOf<List<strap.science.PossibleWorkout>>(emptyList()) }
     var adding by remember { mutableStateOf<SessionEdit.Add?>(null) }
+    LaunchedEffect(addNow) {
+        if (addNow && actions != null) {
+            adding = SessionEdit.Add(day)
+            onAddOpened()
+        }
+    }
     var error by remember { mutableStateOf<String?>(null) }
     val today = LocalDate.now()
     // The shown day lives in the shell, so it survives a workout opened over Fitness (issue #4).
@@ -224,14 +230,15 @@ fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, 
         item { SectionTitle("Training load") }
         item {
             val pai = d.summary.pai.shown
-            TileGrid(listOf(
+            val showPai = app.strap.ui.settings.LocalShown.current.metric(app.strap.ui.settings.Metric.PAI)
+            TileGrid(listOfNotNull<@Composable (Modifier) -> Unit>(
                 { m ->
                     Tile("Cardio load", range?.acute?.roundToInt()?.toString() ?: "—", m, "a day",
                         range?.let { Note(it.words, if (it.words == "In range") r.zoneGreen else if (it.words == "Load spike") r.zoneRed else muted) } ?: Note("needs 28 days", muted)) {
                         range?.let { BandGauge(it.acute, maxOf(it.high * 1.5, it.acute * 1.15), it.low, it.high, c.strain, r.zoneGreen.copy(alpha = 0.45f)) }
                     }
                 },
-                { m ->
+                if (!showPai) null else { m ->
                     Tile("PAI", pai?.value?.toString() ?: "—", m, "7 days", pai?.let { Note(if (it.value >= it.goal) "goal ${it.goal} met" else "goal ${it.goal}", if (it.value >= it.goal) r.zoneGreen else muted) },
                         strap = true) {
                         pai?.let { BandGauge(it.value.toDouble(), maxOf(200.0, it.value * 1.1), it.goal.toDouble(), maxOf(200.0, it.value * 1.1), c.recovery, r.zoneGreen.copy(alpha = 0.45f)) }

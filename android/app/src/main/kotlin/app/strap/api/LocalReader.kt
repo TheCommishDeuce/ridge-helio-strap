@@ -92,6 +92,11 @@ class LocalReader(
 
     override suspend fun gymSession(id: String): GymSession? = withContext(Dispatchers.IO) { store.gymSession(id) }
 
+    override suspend fun trackHistory(from: LocalDate, to: LocalDate): List<Track> {
+        val z = zones()
+        return dawarich.history(z.bounds(from).first, z.bounds(to).second)
+    }
+
     /** The day's tracks cut by how the owner moved (D42, D48): the strap's steps say walking or running, its heart rate riding. */
     override suspend fun tracks(day: LocalDate): List<Track> {
         val (from, until) = zones().bounds(day)

@@ -65,4 +65,7 @@ interface Reader {
 
     /** The day's walks and rides from Dawarich, oldest first (D42); empty when not connected. Throws [ApiException] when it cannot be reached. */
     suspend fun tracks(day: LocalDate): List<Track>
+
+    /** Dawarich's walks, runs and rides from [from] through [to], whole and uncut, for records; empty when not connected. */
+    suspend fun trackHistory(from: LocalDate, to: LocalDate): List<Track>
 }

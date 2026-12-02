@@ -46,6 +46,8 @@ private fun Shell.title(): String = when (val top = top) {
     Pushed.Diagnostics -> "Diagnostics"
     Pushed.Background -> "Background sync"
     Pushed.Profile -> "Profile"
+    Pushed.Sources -> "Sources and what you see"
+    Pushed.Weather -> "Weather"
     else -> when (tab) {
         Tab.TODAY -> dayTitle(day)
         Tab.STRAP -> "Helio Strap"
@@ -61,7 +63,8 @@ private fun Shell.subtitle(sync: SyncState, lastSync: Instant?): String? {
         sync.isRunning -> describe(sync)
         top == Pushed.Timeline -> "Timeline · " + day.format(SHORT_DATE)
         top == Pushed.Strain -> day.format(SHORT_DATE)
-        top == Pushed.Recovery || top is Pushed.Detail -> if (top is Pushed.Detail && day == LocalDate.now()) null else day.format(SHORT_DATE)
+        top == Pushed.Recovery -> day.format(SHORT_DATE)
+        top is Pushed.Detail -> null
         top != null -> null
         tab == Tab.TODAY -> day.format(SHORT_DATE) + (synced?.let { " · $it" } ?: "")
         tab == Tab.STRAP -> "Paired" + (synced?.let { " · $it" } ?: "")

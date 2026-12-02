@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.ShowChart
 import app.strap.ui.theme.MetricTone
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,9 +75,10 @@ import kotlin.math.roundToInt
 
 /** Recovery (pushed from Today): the score with its parts, Energy, and the week. */
 @Composable
-fun RecoveryContent(api: Reader, data: TodayData, onSelectDay: (LocalDate) -> Unit, onSdnn: () -> Unit) {
+fun RecoveryContent(api: Reader, data: TodayData, onSelectDay: (LocalDate) -> Unit, onTrend: () -> Unit = {}, onSdnn: () -> Unit) {
     val r = LocalRidgeColors.current
     val c = LocalMetricColors.current
+    val shown = app.strap.ui.settings.LocalShown.current
     val recovery = data.recovery
     val value = recovery.valueOrNull
     val zone = value?.let(r::zone) ?: c.recovery
@@ -110,10 +112,15 @@ fun RecoveryContent(api: Reader, data: TodayData, onSelectDay: (LocalDate) -> Un
                 data.factors.forEachIndexed { i, f -> PartRow(f, first = i == 0) }
             }
         }
-        item { EnergyCard(data) }
+        if (shown.metric(app.strap.ui.settings.Metric.ENERGY)) item { EnergyCard(data) }
         item { IllnessCard(data.illness, data.illnessNight, data.day, data.illnessCheck) }
         item { SectionTitle("This week", trailing = { data.recoveryWeekTo(data.stripEnd)?.let { Subtle("average ${it.roundToInt()}%", style = RidgeType.caption) } }) }
         item { WeekBars(data, onSelectDay) }
+        item {
+            RidgeCard(onClick = onTrend) {
+                CardHeader("Recovery over months", "3 months, 6 months, a year", chevron = true, icon = Icons.Rounded.ShowChart, tone = c.recoveryTone)
+            }
+        }
         item { SdnnRow(onSdnn) }
     }
 }

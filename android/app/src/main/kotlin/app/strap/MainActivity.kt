@@ -86,6 +86,13 @@ import app.strap.ui.theme.StrapTheme
 import app.strap.ui.today.RecoveryContent
 import app.strap.ui.today.TimelineScreen
 import app.strap.ui.today.TodayContent
+import app.strap.ui.today.WeatherBackdrop
+import app.strap.ui.shell.DaySwipe
+import app.strap.ui.shell.Shortcut
+import app.strap.ui.settings.LocalShown
+import app.strap.ui.settings.TodayCard
+import app.strap.ui.settings.SourcesScreen
+import app.strap.ui.settings.WeatherScreen
 import app.strap.ui.today.TodayNav
 import kotlinx.coroutines.launch
 
@@ -96,12 +103,15 @@ class MainActivity : ComponentActivity() {
     /** The workout a "Workout detected" notification opens (its start, epoch ms). */
     private val requestedWorkout = mutableStateOf<Long?>(null)
 
+    /** A launcher shortcut's action, waiting for the shell. */
+    private val requestedShortcut = mutableStateOf<Shortcut?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as StrapApp
         take(intent)
-        setContent { StrapTheme { AppShell(app, requestedTab, requestedWorkout) } }
+        setContent { StrapTheme { AppShell(app, requestedTab, requestedWorkout, requestedShortcut) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -112,6 +122,7 @@ class MainActivity : ComponentActivity() {
     private fun take(intent: Intent?) {
         requestedTab.value = tabOf(intent)
         requestedWorkout.value = intent?.getLongExtra(EXTRA_WORKOUT, -1L)?.takeIf { it >= 0 }
+        requestedShortcut.value = Shortcut.of(intent)
     }
 
     companion object {
@@ -123,7 +134,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppShell(app: StrapApp, requestedTab: MutableState<Tab?>, requestedWorkout: MutableState<Long?>) {
+private fun AppShell(app: StrapApp, requestedTab: MutableState<Tab?>, requestedWorkout: MutableState<Long?>, requestedShortcut: MutableState<Shortcut?>) {
     // First run (D27, D34): until the strap is paired and a server is set (or declined), only setup shows.
     var setUp by remember { mutableStateOf(app.vault.load() != null && (app.vault.loadServer() != null || app.withoutServer)) }
     if (!setUp) {
@@ -181,9 +192,9 @@ private fun AppShell(app: StrapApp, requestedTab: MutableState<Tab?>, requestedW
         sleep = { shell.select(Tab.SLEEP) },
         activity = { shell.select(Tab.ACTIVITY) },
         journal = { shell.push(Pushed.Journal) },
-        heart = { shell.push(Pushed.Detail(DetailMetric("hr", "Heart rate", "bpm", colors.heartTone, 3 * 60_000L))) },
-        stress = { shell.push(Pushed.Detail(DetailMetric("stress", "Stress", "", colors.stressTone, 11 * 60_000L))) },
-        steps = { shell.push(Pushed.Detail(DetailMetric("steps", "Steps", "steps", colors.stepsTone, 60 * 60_000L))) },
+        heart = { shell.push(Pushed.Detail(DetailMetric.hr(colors))) },
+        stress = { shell.push(Pushed.Detail(DetailMetric.stress(colors))) },
+        steps = { shell.push(Pushed.Detail(DetailMetric.steps(colors))) },
         timeline = { shell.push(Pushed.Timeline) },
         strain = { shell.push(Pushed.Strain) },
         selectDay = { shell.day = it },
@@ -239,11 +250,44 @@ private fun AppShell(app: StrapApp, requestedTab: MutableState<Tab?>, requestedW
         )
     }
 
-    CompositionLocalProvider(LocalInfo provides { shell.sheet = it }, LocalSnackbar provides showSnack) {
+    // A launcher shortcut: do what it names, on the screen it belongs to.
+    LaunchedEffect(requestedShortcut.value) {
+        val s = requestedShortcut.value ?: return@LaunchedEffect
+        requestedShortcut.value = null
+        when (s) {
+            Shortcut.COFFEE -> {
+                shell.select(Tab.TODAY)
+                shell.day = java.time.LocalDate.now()
+                logger.add("caffeine", 95.0, "coffee", java.time.Instant.now(), "Coffee logged")
+            }
+            Shortcut.SESSION -> {
+                shell.select(Tab.ACTIVITY)
+                shell.fitnessDay = java.time.LocalDate.now()
+                shell.addSession = true
+            }
+            Shortcut.SYNC -> {
+                shell.select(Tab.TODAY)
+                SyncService.start(app)
+            }
+            Shortcut.FIND -> {
+                shell.select(Tab.STRAP)
+                scope.launch { app.syncRunner.findStrap()?.let { showSnack(it, null, null) } }
+            }
+        }
+    }
+
+    val shownCards by app.visibility.shown.collectAsState()
+    // Today's weather (D52): fetched while Today is up, at most every 30 minutes.
+    val weatherOn by app.weather.settingsFlow.collectAsState()
+    val weatherNow by app.weather.now.collectAsState()
+    LaunchedEffect(shell.tab, weatherOn, sync) { if (shell.tab == Tab.TODAY && weatherOn.on) app.weather.refresh() }
+    val weatherShown = weatherNow.takeIf { weatherOn.on && shownCards.card(TodayCard.WEATHER) }
+    CompositionLocalProvider(LocalInfo provides { shell.sheet = it }, LocalSnackbar provides showSnack, LocalShown provides shownCards) {
         NightTheme(enabled = top == null && shell.tab == Tab.SLEEP) {
             // Each screen's tone fades in from the very top, behind the status and top bars (Bevel's screens).
             val tone = screenTone(shell, colors)
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).let { if (tone != null) it.tinted(tone) else it })
+            if (top == null && shell.tab == Tab.TODAY && shell.day == java.time.LocalDate.now()) weatherShown?.let { WeatherBackdrop(it.kind) }
             Scaffold(
                 containerColor = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onBackground,
@@ -270,7 +314,11 @@ private fun AppShell(app: StrapApp, requestedTab: MutableState<Tab?>, requestedW
                             onOpenGym = { shell.push(Pushed.OpenGymSetup) },
                             onDawarich = { shell.push(Pushed.DawarichSetup) },
                             onHealthConnect = { shell.push(Pushed.HealthConnectSetup) },
+                            onSources = { shell.push(Pushed.Sources) },
+                            onWeather = { shell.push(Pushed.Weather) },
                         )
+                        top == Pushed.Sources -> SourcesScreen(app) { shell.push(Pushed.Weather) }
+                        top == Pushed.Weather -> WeatherScreen(app)
                         top == Pushed.Profile -> ProfileScreen(app.owner) { scope.launch { app.science.update(null) } }
                         top == Pushed.Diagnostics -> DiagnosticsScreen(app)
                         top == Pushed.Background -> BackgroundScreen(app)
@@ -288,17 +336,18 @@ private fun AppShell(app: StrapApp, requestedTab: MutableState<Tab?>, requestedW
                         top == Pushed.Journal -> JournalScreen(api, app.owner) { at -> app.science.update(at) }
                         top == Pushed.Timeline -> shown?.let { TimelineScreen(it, nav, logger) } ?: Loading(today.error)
                         top == Pushed.Recovery -> shown?.let {
-                            RecoveryContent(api, it, { d -> shell.day = d }) {
-                                shell.push(Pushed.Detail(DetailMetric("hrv_sdnn", "HRV (SDNN)", "ms", colors.recoveryTone, 8 * 3_600_000L)))
+                            RecoveryContent(api, it, { d -> shell.day = d }, onTrend = { shell.push(Pushed.Detail(DetailMetric.recovery(colors))) }) {
+                                shell.push(Pushed.Detail(DetailMetric.sdnn(colors)))
                             }
                         } ?: Loading(today.error)
                         else -> Refreshable(sync.isRunning, onRefresh = { SyncService.start(app) }) {
                             when (shell.tab) {
-                                Tab.TODAY -> shown?.let { TodayContent(it, nav, logger, liveSteps = live?.steps) } ?: Loading(today.error)
-                                Tab.SLEEP -> SleepScreen(api, shell.day, { shell.day = it }, (sync is SyncState.Finished) to version)
-                                Tab.ACTIVITY -> ActivityScreen(api, Triple(sync is SyncState.Finished, version, gymChanges), onWorkout = { w -> shell.push(Pushed.Workout(w.start.toEpochMilli())) },
+                                Tab.TODAY -> DaySwipe(shell.day, { shell.day = it }) { shown?.let { TodayContent(it, nav, logger, liveSteps = live?.steps, weather = weatherShown) } ?: Loading(today.error) }
+                                Tab.SLEEP -> DaySwipe(shell.day, { shell.day = it }) { SleepScreen(api, shell.day, { shell.day = it }, (sync is SyncState.Finished) to version) }
+                                Tab.ACTIVITY -> DaySwipe(shell.fitnessDay, { shell.fitnessDay = it }) { ActivityScreen(api, Triple(sync is SyncState.Finished, version, gymChanges), onWorkout = { w -> shell.push(Pushed.Workout(w.start.toEpochMilli())) },
                                     onGym = { g -> shell.push(Pushed.GymSession(g.id)) }, onTrack = { day, id -> shell.push(Pushed.Track(day.toEpochDay(), id)) },
-                                    day = shell.fitnessDay, onDay = { shell.fitnessDay = it }, actions = sessions)
+                                    day = shell.fitnessDay, onDay = { shell.fitnessDay = it }, actions = sessions,
+                                    addNow = shell.addSession, onAddOpened = { shell.addSession = false }) }
                                 Tab.BIOLOGY -> BiologyScreen(api, app.owner, (sync is SyncState.Finished) to version) { shell.select(Tab.SLEEP) }
                                 Tab.STRAP -> StrapScreen(app, sync)
                             }

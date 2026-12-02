@@ -33,6 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import app.strap.ui.components.sliderPosition
+import app.strap.ui.settings.LocalShown
+import app.strap.ui.settings.Metric
+import app.strap.ui.settings.TodayCard
 import app.strap.ui.journal.JournalLogger
 import app.strap.ui.journal.QuickLogRow
 import app.strap.ui.journal.WeightDialog
@@ -100,30 +103,45 @@ class TodayNav(
  */
 @Composable
 /** [liveSteps]: the strap's count as it changes, while Today shows today (S4); null otherwise. */
-fun TodayContent(data: TodayData, nav: TodayNav, logger: JournalLogger, modifier: Modifier = Modifier, liveSteps: Long? = null) {
+fun TodayContent(data: TodayData, nav: TodayNav, logger: JournalLogger, modifier: Modifier = Modifier, liveSteps: Long? = null,
+    weather: app.strap.integrations.WeatherNow? = null) {
+    val shown = LocalShown.current
     var hiddenIllness by rememberSaveable { mutableStateOf<String?>(null) }
     var weighing by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     // Today logs at the moment; a past day at its noon.
     fun at(): Instant = if (data.day == LocalDate.now()) Instant.now() else data.day.atTime(12, 0).atZone(data.curves.window.zone).toInstant()
     LazyColumn(modifier, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (weather != null && data.day == LocalDate.now() && shown.card(TodayCard.WEATHER)) item { WeatherLine(weather) }
         item { WeekStrip(data.stripDays, data.recoveryByDay, data.day, nav.selectDay) }
         item { StatusChip(data.status, { picking = true }) }
         data.illness?.takeIf { it != hiddenIllness }?.let { text -> item { IllnessBanner(text, data.illnessNight, data.day, data.illnessCheck) { hiddenIllness = text } } }
         item { GaugesCard(data, nav) }
-        item { SectionTitle("Last night", trailing = { Subtle("vs your usual", style = RidgeType.caption) }) }
-        item { LastNight(data, nav) }
-        item { SectionTitle("Heart, stress & steps") }
-        item { HeartCard(data, nav.heart) }
-        item { StressCard(data, nav.stress) }
-        item { StepsCard(data, nav.steps, liveSteps) }
-        item { SectionTitle("Your day", "Full day", nav.timeline) }
-        item {
-            val moments = moments(data, nav)
-            val quick: @Composable () -> Unit = {
-                QuickLogRow(onPick = { q -> logger.add(q.kind, q.value, q.name, at(), q.logged) }, onWeight = { weighing = true })
+        // The sections in the order of the day; a switched-off card is left out (Settings → Sources and what you see).
+        sectionOrder(data.day, data.night?.end, java.time.LocalTime.now()).filter { shown.card(it) }.forEach { section ->
+            when (section) {
+                TodayCard.LAST_NIGHT -> {
+                    item(key = "last-night-title") { SectionTitle("Last night", trailing = { Subtle("vs your usual", style = RidgeType.caption) }) }
+                    item(key = "last-night") { LastNight(data, nav, shown.metric(Metric.SKIN_TEMP)) }
+                }
+                TodayCard.HEART_STRESS_STEPS -> {
+                    item(key = "hss-title") { SectionTitle("Heart, stress & steps") }
+                    item(key = "heart") { HeartCard(data, nav.heart) }
+                    item(key = "stress") { StressCard(data, nav.stress) }
+                    item(key = "steps") { StepsCard(data, nav.steps, liveSteps) }
+                }
+                TodayCard.YOUR_DAY -> {
+                    item(key = "day-title") { SectionTitle("Your day", "Full day", nav.timeline) }
+                    item(key = "day") {
+                        val moments = moments(data, nav)
+                        val quick: @Composable () -> Unit = {
+                            QuickLogRow(onPick = { q -> logger.add(q.kind, q.value, q.name, at(), q.logged) }, onWeight = { weighing = true })
+                        }
+                        if (moments.isEmpty()) RidgeCard { Subtle("Nothing recorded for this day yet."); quick() } else Timeline(moments, quick)
+                    }
+                }
+                TodayCard.WEATHER -> {}
             }
-            if (moments.isEmpty()) RidgeCard { Subtle("Nothing recorded for this day yet."); quick() } else Timeline(moments, quick)
         }
     }
     if (picking) StatusSheet(data.day, data.status, onDismiss = { picking = false }) { s ->
@@ -131,6 +149,25 @@ fun TodayContent(data: TodayData, nav: TodayNav, logger: JournalLogger, modifier
         if (s != data.status) logger.setStatus(data.day, s)
     }
     if (weighing) WeightDialog(onDismiss = { weighing = false }) { kg -> weighing = false; logger.add("weight", kg, null, at(), "Weight saved") }
+}
+
+/**
+ * Today's sections in the order of the day. Morning (before 11:00, or within three hours of
+ * waking) leads with last night; the day with heart, stress and steps; the evening (from
+ * 18:00) with the day's moments and strain so far. A past day is read as a finished day, in the
+ * evening order.
+ */
+internal fun sectionOrder(day: LocalDate, wokeMs: Long?, now: java.time.LocalTime): List<TodayCard> {
+    val morning = listOf(TodayCard.LAST_NIGHT, TodayCard.HEART_STRESS_STEPS, TodayCard.YOUR_DAY)
+    val daytime = listOf(TodayCard.HEART_STRESS_STEPS, TodayCard.YOUR_DAY, TodayCard.LAST_NIGHT)
+    val evening = listOf(TodayCard.YOUR_DAY, TodayCard.HEART_STRESS_STEPS, TodayCard.LAST_NIGHT)
+    if (day != LocalDate.now()) return evening
+    val justUp = wokeMs != null && System.currentTimeMillis() - wokeMs in 0 until 3 * 3_600_000L
+    return when {
+        now.hour < 11 || justUp -> morning
+        now.hour < 18 -> daytime
+        else -> evening
+    }
 }
 
 /** Strain, recovery and the strap's sleep score in one card, the recovery zone and its week underneath. */
@@ -184,7 +221,7 @@ private fun daySentence(data: TodayData): String? {
 
 /** Last night's vitals as tiles, each against your usual; the parts of recovery open its screen. */
 @Composable
-private fun LastNight(data: TodayData, nav: TodayNav) {
+private fun LastNight(data: TodayData, nav: TodayNav, skinTemp: Boolean = true) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val f = data.factors.associateBy { it.key }
     val rr = f["rr"]
@@ -192,7 +229,7 @@ private fun LastNight(data: TodayData, nav: TodayNav) {
     val tst = data.sleepTstMin
     val need = sleep?.needMin
     fun missing(r: Reading) = Note(if (r is Reading.Withheld) "not yet" else " ", muted)
-    TileGrid(listOf(
+    TileGrid(listOfNotNull<@Composable (Modifier) -> Unit>(
         { m ->
             val v = data.hrv.valueOrNull
             Tile("HRV", v?.roundToInt()?.toString() ?: "—", m, "ms",
@@ -221,7 +258,7 @@ private fun LastNight(data: TodayData, nav: TodayNav) {
                 status = changeNote(if (tst != null && need != null) tst - need else null, "vs need", magnitude = { "${it.roundToInt()} min" }, meaningful = 10.0),
                 onClick = nav.sleep, slider = sliderPosition(tst, need))
         },
-        { m ->
+        if (!skinTemp) null else { m ->
             val v = data.skinTemp.valueOrNull
             Tile("Skin temp", v?.let { "%.1f".format(it) } ?: "—", m, "°C",
                 v?.let { changeNote(data.skinTemp.usual?.let { u -> it - u }, "vs usual", digits = 1, lowerBetter = true, meaningful = 0.3) } ?: missing(data.skinTemp),

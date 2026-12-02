@@ -3,6 +3,9 @@
     <!-- Connect to the paired strap by address; no scanning, so no BLUETOOTH_SCAN/location. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- D52: only for Today's weather, only when turned on; the owner picks approximate or precise. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -59,6 +62,17 @@
             </intent-filter>
         </activity-alias>
         <!-- D31: the phone's timezone changes, for the server to cut days where the owner is. -->
+        <service
+            android:name=".sync.SyncTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_strap"
+            android:label="Sync strap"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <receiver android:name=".sync.TimezoneReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />

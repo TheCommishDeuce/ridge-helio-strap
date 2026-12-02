@@ -269,6 +269,7 @@ fun WorkoutScreen(api: Reader, start: Instant, actions: SessionActions? = null, 
     var detail by remember { mutableStateOf<WorkoutDetail?>(null) }
     var load by remember { mutableStateOf<Map<LocalDate, Double>>(emptyMap()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var records by remember { mutableStateOf<List<Placing>>(emptyList()) }
     val day = start.atZone(ZoneId.systemDefault()).toLocalDate()
     LaunchedEffect(start) {
         try {
@@ -285,6 +286,8 @@ fun WorkoutScreen(api: Reader, start: Instant, actions: SessionActions? = null, 
             error = e.message
         }
     }
+    // Records compare with a year of the same kind of workout, each with its heart rate: read after the page is up.
+    LaunchedEffect(workout, detail) { workout?.let { records = workoutPlacings(api, it, detail) } }
     val w = workout ?: return Loading(error)
     if (editing && actions != null) SessionSheet(SessionEdit.Edit(w), onDismiss = { editing = false }, heartRate = actions.heartRate) { sport, from, to ->
         editing = false
@@ -344,6 +347,7 @@ fun WorkoutScreen(api: Reader, start: Instant, actions: SessionActions? = null, 
                 }
             }
         }
+        if (records.isNotEmpty()) item { RecordsCard(records, "your ${kindPool(w.sport)}") }
         if (d != null && d.hr.isNotEmpty()) {
             item {
                 RidgeCard(spacing = 10.dp) {
@@ -461,4 +465,16 @@ fun TrainingCalendarSheet(api: Reader, onDismiss: () -> Unit, onDay: (LocalDate)
             if (workouts.isNotEmpty()) item { WorkoutRows(workouts, onWorkout) }
         }
     }
+}
+
+/** What a workout is compared with in its records: the same kind of workout. */
+internal fun kindPool(sport: Int): String = when (Sports.kind(sport)) {
+    Sports.Kind.RUN -> "runs"
+    Sports.Kind.WALK -> "walks"
+    Sports.Kind.HIKE -> "hikes"
+    Sports.Kind.RIDE -> "rides"
+    Sports.Kind.SWIM -> "swims"
+    Sports.Kind.STRENGTH -> "strength workouts"
+    Sports.Kind.CLIMB -> "climbs"
+    Sports.Kind.OTHER -> "other workouts"
 }

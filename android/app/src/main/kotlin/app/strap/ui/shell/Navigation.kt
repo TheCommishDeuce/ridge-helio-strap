@@ -58,6 +58,12 @@ sealed interface Pushed {
 
     data object Profile : Pushed
 
+    /** Where each number comes from, and what is shown. */
+    data object Sources : Pushed
+
+    /** Weather on Today and its location precision (D52). */
+    data object Weather : Pushed
+
     /** Setup in edit mode, full screen: no top bar or navigation bar. */
     data object ChangeStrap : Pushed
 
@@ -95,6 +101,9 @@ class Shell {
 
     /** The day Fitness shows; kept here so it survives a workout opened over it (issue #4). */
     var fitnessDay by mutableStateOf(LocalDate.now())
+
+    /** The "Add session" shortcut: Fitness opens its add sheet once, then clears this. */
+    var addSession by mutableStateOf(false)
 
     val top: Pushed? get() = stack.lastOrNull()
 
