@@ -131,6 +131,20 @@ private class PinStore(context: Context) {
 /** "2 h 40 min", or "45 min" under an hour. */
 private fun lengthOf(minutes: Long) = if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
 
+/** Why the day's card for a pinned chart is withheld, for the charts the summary carries a card for. */
+private fun withheldOn(chart: String, summary: DaySummary): strap.science.Card.Withheld? = when (chart) {
+    "vo2" -> summary.vo2max as? strap.science.Card.Withheld
+    else -> null
+}
+
+/** A withhold reason in the few words a half-width tile has room for; the chart's sheet has the whole message. */
+private fun shortReason(w: strap.science.Card.Withheld): String = when (w.reason) {
+    strap.science.Freshness.WEIGHT_STALE -> "Log a weight"
+    strap.science.Freshness.PROFILE_INCOMPLETE -> "Complete your profile"
+    strap.science.Freshness.NOT_DERIVED_YET -> "Not synced yet"
+    else -> "Tap for why"
+}
+
 /** How long a day's short walks stay listed with Keep (D46). */
 private const val WALKS_LISTED_DAYS = 7L
 
@@ -262,7 +276,9 @@ fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, 
                     val series = d.daily.getValue(chart.metric)
                     val last30 = (29 downTo 0).map { series[day.minusDays(it.toLong())] }
                     val now = series[day]
-                    Tile(chart.label, now?.let(chart.format) ?: "—", m, chart.unit, trendNote(last30.filterNotNull(), chart.higherBetter), onClick = { open = k }) {
+                    // A withheld estimate says why on the tile, not only a dash (D54).
+                    val why = if (now == null) withheldOn(k, d.summary)?.let { Note(shortReason(it), muted) } else null
+                    Tile(chart.label, now?.let(chart.format) ?: "—", m, chart.unit, why ?: trendNote(last30.filterNotNull(), chart.higherBetter), onClick = { open = k }) {
                         if (chart.bars) MiniBars(last30, chart.tone(c)) else Sparkline(last30.filterNotNull(), chart.tone(c))
                     }
                 }
@@ -312,7 +328,9 @@ fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, 
     } }
     open?.let { k ->
         val chart = CHARTS.getValue(k)
-        DailyChartSheet(chart.label, chart.unit, d.daily.getValue(chart.metric), day, chart.tone(c), chart.format) { open = null }
+        val series = d.daily.getValue(chart.metric)
+        DailyChartSheet(chart.label, chart.unit, series, day, chart.tone(c), chart.format,
+            note = if (series[day] == null) withheldOn(k, d.summary)?.message else null) { open = null }
     }
 }
 

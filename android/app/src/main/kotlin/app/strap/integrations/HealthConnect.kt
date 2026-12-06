@@ -4,17 +4,22 @@ import android.content.Context
 import android.util.Log
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.SleepSessionRecord
 import app.strap.store.LocalStore
 import app.strap.sync.Owner
 import app.strap.sync.PhoneScience
+import strap.science.TimedValue
 import strap.science.heartRate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.reflect.KClass
 
 /**
  * Writes Ridge's days to Health Connect (D45), for the other apps on the phone that read it.
@@ -43,6 +48,7 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
     /** Turns the export on: the last [BACKFILL_DAYS] days go first, then every day as it changes. */
     fun enable(today: LocalDate = LocalDate.now()) {
         store.setMetaValue(ENABLED, "1")
+        if (store.metaValue(FORMAT) == null) store.setMetaValue(FORMAT, FORMAT_VERSION) // nothing older to rewrite
         touched(today.minusDays(BACKFILL_DAYS))
     }
 
@@ -67,8 +73,12 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
             if (availability() != Availability.READY) return fail("Health Connect is not available on this phone.")
             val zones = owner.zones() ?: return null
             val today = zones.dateOf(now)
-            // Never further back than the backfill: an edit to an old day is not worth rewriting months.
-            val first = maxOf(store.metaValue(PENDING)?.toLongOrNull()?.let(LocalDate::ofEpochDay) ?: today, today.minusDays(BACKFILL_DAYS))
+            // Written the D53 way once, over the whole history the phone holds (the owner, 2026-12-02);
+            // after that never further back than the backfill: an edit to an old day is not worth rewriting months.
+            val rewrite = store.metaValue(FORMAT) != FORMAT_VERSION
+            val reach = if (rewrite) science.era(zones)?.let { maxOf(it, today.minusDays(REWRITE_DAYS)) } ?: today.minusDays(BACKFILL_DAYS)
+                else today.minusDays(BACKFILL_DAYS)
+            val first = if (rewrite) reach else maxOf(store.metaValue(PENDING)?.toLongOrNull()?.let(LocalDate::ofEpochDay) ?: today, reach)
             val client = client()
             val missing = permissions - client.permissionController.getGrantedPermissions()
             if (missing.isNotEmpty()) return fail("Health Connect no longer lets Ridge write. Open this page and allow it again.", NEEDS_PERMISSION)
@@ -81,21 +91,26 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
                     day, bounds, ZoneId.of(zones.zoneOf(day)), { metric -> store.derived.get(day, metric)?.value },
                     s.data.sleepSessions(bounds.first, bounds.second).filter { it.end >= bounds.first && it.end < bounds.second },
                     s.data.workouts(bounds.first, bounds.second), now, s.heartRate(bounds.first, bounds.second),
+                    steps = s.data.samples(STEPS, bounds.first, bounds.second).map { TimedValue(it.ts, it.value) },
+                    gym = store.gymSessions(bounds.first.minus(Duration.ofDays(1)), bounds.second),
                 )
-                // A workout hidden or a night re-cut since the last write: what Ridge wrote for it goes.
-                val ids = HealthExport.SESSION_TYPES.associateWith { type -> records.filter { type.isInstance(it) }.mapNotNull { it.metadata.clientRecordId } }
-                val key = "$SESSIONS$${day.toEpochDay()}"
-                val before = store.metaValue(key).orEmpty().split('|').map { it.split(',').filter(String::isNotEmpty) }
-                HealthExport.SESSION_TYPES.forEachIndexed { i, type ->
-                    val gone = before.getOrElse(i) { emptyList() } - ids.getValue(type).toSet()
+                // Whatever Ridge wrote for the day before and does not write now goes: a hidden workout,
+                // a night re-cut, a value the day no longer has, a strap workout an openGym session took in.
+                val ids = records.groupBy({ it::class }, { it.metadata.clientRecordId!! })
+                val key = "$WRITTEN${day.toEpochDay()}"
+                val before = store.metaValue(key)?.let(::parseIds) ?: legacy(day)
+                before.forEach { (type, old) ->
+                    val gone = old - ids[type].orEmpty().toSet()
                     if (gone.isNotEmpty()) client.deleteRecords(type, recordIdsList = emptyList(), clientRecordIdsList = gone)
                 }
                 if (records.isNotEmpty()) client.insertRecords(records)
-                store.setMetaValue(key, HealthExport.SESSION_TYPES.joinToString("|") { ids.getValue(it).joinToString(",") })
+                store.setMetaValue(key, ids.entries.joinToString(";") { (type, list) -> "${type.simpleName}=${list.joinToString(",")}" })
+                if (store.metaValue(sessionsKey(day)) != null) store.setMetaValue(sessionsKey(day), "")
                 written += records.size
                 day = day.plusDays(1)
             }
             store.setMetaValue(PENDING, "")
+            if (rewrite) store.setMetaValue(FORMAT, FORMAT_VERSION)
             store.setMetaValue(STATUS, "ok@${now.toEpochMilli()}@$written")
             Log.i("strap", "health connect: $written records for $first..$today")
             null
@@ -137,6 +152,26 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
 
     private fun client() = HealthConnectClient.getOrCreate(context)
 
+    private val byName: Map<String, KClass<out Record>> = HealthExport.TYPES.associateBy { it.simpleName!! }
+
+    /** "StepsRecord=id,id;SleepSessionRecord=id" back into ids by type; an unknown type is skipped. */
+    private fun parseIds(text: String): Map<KClass<out Record>, List<String>> = text.split(';').mapNotNull { part ->
+        val (name, list) = part.split('=', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+        byName[name]?.let { it to list.split(',').filter(String::isNotEmpty) }
+    }.toMap()
+
+    /** The key the writes before D53 kept a day's sessions under: "hc_sessions$" and the epoch day. */
+    private fun sessionsKey(day: LocalDate) = SESSIONS + "$" + day.toEpochDay()
+
+    /** What a day written before D53 may hold: its day-long records, and the sessions listed then (naps among them). */
+    private fun legacy(day: LocalDate): Map<KClass<out Record>, List<String>> {
+        val sessions = store.metaValue(sessionsKey(day)).orEmpty().split('|').map { it.split(',').filter(String::isNotEmpty) }
+        return HealthExport.legacyIds(day) + mapOf(
+            SleepSessionRecord::class to sessions.getOrElse(0) { emptyList() },
+            ExerciseSessionRecord::class to sessions.getOrElse(1) { emptyList() },
+        )
+    }
+
     private fun fail(message: String, kind: String = "failed"): String {
         store.setMetaValue(STATUS, "$kind@${Instant.now().toEpochMilli()}@$message")
         Log.i("strap", "health connect: $message")
@@ -146,10 +181,16 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
     companion object {
         /** How far back turning it on reaches, and the furthest any rewrite goes. */
         const val BACKFILL_DAYS = 30L
+        /** The furthest the one rewrite after a change to what is written reaches; it starts at the first day the phone holds. */
+        const val REWRITE_DAYS = 3650L
         private const val ENABLED = "hc_enabled"
         private const val PENDING = "hc_pending_from" // epoch day
         private const val STATUS = "hc_status" // "ok@ms@records", "failed@ms@message", "permission@ms@message"
-        private const val SESSIONS = "hc_sessions" // + "$epochDay" → "sleep ids|workout ids"
+        private const val SESSIONS = "hc_sessions" // before D53: + "$epochDay" → "sleep ids|workout ids"
+        private const val WRITTEN = "hc_written" // + "$epochDay" → "StepsRecord=id,id;SleepSessionRecord=id;…"
+        private const val FORMAT = "hc_format" // the version of what is written that the stored days have
+        private const val FORMAT_VERSION = "D53.1" // D53.1: the rewrite reaches the whole history
+        private const val STEPS = "steps_per_minute"
         private const val NEEDS_PERMISSION = "permission"
     }
 }

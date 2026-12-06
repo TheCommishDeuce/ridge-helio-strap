@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DirectionsWalk
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.FilledTonalButton
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.strap.StrapApp
+import app.strap.integrations.HealthExport
 import app.strap.sync.SyncService
 import app.strap.sync.SyncState
 import app.strap.ui.components.Bar
@@ -118,6 +120,7 @@ fun DiagnosticsScreen(app: StrapApp) {
         }
         StrapBattery(app)
         CopyHistory(app)
+        DaysForHomeAssistant(app)
         SettingsProbe(app)
         LiveStepsProbe(app)
         GroupHeader("Last sync")
@@ -171,6 +174,55 @@ private fun CopyHistory(app: StrapApp) {
     }) {
         Icon(Icons.Outlined.CloudDownload, null, Modifier.size(18.dp))
         Text(if (busy) "  Copying…" else "  Copy the server's history again")
+    }
+    result?.let { Text(it, style = RidgeType.body, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+}
+
+/**
+ * D53: every main night and every day's results Ridge holds, as Health Connect gets them, for a
+ * Home Assistant backfill. Each night's time asleep is its length less its awake stages, the figure
+ * Home Assistant's own sensor shows from Ridge's records; each day's values pass the export's own
+ * filters ([HealthExport.values]).
+ */
+@Composable
+private fun DaysForHomeAssistant(app: StrapApp) {
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    GroupHeader("Days for Home Assistant", "Every night and day Ridge holds, as Health Connect gets them (time asleep, steps, calories, resting HR, HRV, SpO₂, …), shared as JSON for a backfill.")
+    OutlinedButton(enabled = !busy, modifier = Modifier.height(48.dp), onClick = {
+        scope.launch {
+            busy = true
+            // Straight from the store, without the samples: the clock-change fill (ClockGapFill) only turns a gap
+            // into light sleep, which counts as asleep either way, so the figures are the export's.
+            val (nights, days) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val today = LocalDate.now()
+                val first = app.owner.zones()?.let { app.science.era(it) } ?: today.minusDays(365)
+                val rows = HealthExport.METRICS.associateWith { m -> app.store.derived.range(m, first, today).associate { it.day to it.value } }
+                val days = generateSequence(first) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }
+                    .map { d -> d to HealthExport.values { m -> rows.getValue(m)[d] }.named() }.filter { it.second.isNotEmpty() }.toList()
+                app.store.sleepSessions().filter { it.isMain && it.end > it.start && it.end <= Instant.now() }.sortedBy { it.start } to days
+            }
+            val json = org.json.JSONObject().put("nights", org.json.JSONArray(nights.map { n ->
+                org.json.JSONObject().put("start", n.start.toString()).put("end", n.end.toString())
+                    .put("asleep_min", HealthExport.asleepMinutes(n)).put("awake_s", HealthExport.awakeSeconds(n))
+            })).put("days", org.json.JSONArray(days.map { (d, values) ->
+                org.json.JSONObject().put("date", d.toString()).also { o -> values.forEach { (k, x) -> o.put(k, x) } }
+            }))
+            // Kept in the app's own files too, where adb can pull it.
+            val file = context.getExternalFilesDir(null)?.resolve("ridge-days.json")
+            file?.writeText(json.toString(1))
+            busy = false
+            result = "${nights.size} nights, ${days.size} days." + (file?.let { " Also saved as ${it.path}." } ?: "")
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/json")
+                .putExtra(android.content.Intent.EXTRA_TEXT, json.toString(1))
+                .putExtra(android.content.Intent.EXTRA_SUBJECT, "ridge-days.json")
+            context.startActivity(android.content.Intent.createChooser(send, "Days for Home Assistant"))
+        }
+    }) {
+        Icon(Icons.Outlined.Bedtime, null, Modifier.size(18.dp))
+        Text(if (busy) "  Working out…" else "  Share days")
     }
     result?.let { Text(it, style = RidgeType.body, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }

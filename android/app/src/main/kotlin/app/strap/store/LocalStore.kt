@@ -374,6 +374,28 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
 
     // ── the science's view (D34) ────────────────────────────────────────────
 
+    /** Every sleep session the phone holds (naps too), as the science reads them, without its samples: for Diagnostics' nights (D53). */
+    fun sleepSessions(): List<SleepSession> = sleepSessions(readableDatabase, "1", emptyArray())
+
+    private fun sleepSessions(db: SQLiteDatabase, where: String, args: Array<String>): List<SleepSession> {
+        val sessions = ArrayList<SleepSession>()
+        db.rawQuery("SELECT is_nap, avg_hr, score, rem_min, light_min, deep_min, wake_min, stages, start, end_ts, source FROM sleep_sessions WHERE $where ORDER BY start", args).use { c ->
+            while (c.moveToNext()) {
+                val raw = JSONArray(c.getString(7))
+                val stages = List(raw.length()) { i -> raw.getJSONArray(i).let { Stage(it.getLong(0), it.getLong(1), it.getInt(2)) } }
+                // The strap's own nights are their stages' span; a restored night carries its own end.
+                val start = if (!c.isNull(9)) Instant.ofEpochMilli(c.getLong(8)) else stages.firstOrNull()?.let { Instant.ofEpochMilli(it.startMs) } ?: continue
+                val end = if (!c.isNull(9)) Instant.ofEpochMilli(c.getLong(9)) else Instant.ofEpochMilli(stages.last().endMs)
+                sessions += SleepSession(
+                    start, end, if (c.getInt(0) == 1) SleepSession.NAP else SleepSession.MAIN,
+                    c.intOrNull(2), c.intOrNull(1), c.intOrNull(3), c.intOrNull(4), c.intOrNull(5), c.intOrNull(6), stages, c.getString(10),
+                )
+            }
+        }
+        // The server keeps one session per start; a later one with the same start replaces it.
+        return sessions.associateBy { it.start }.values.toList()
+    }
+
     /**
      * Everything stored, as the server receives it from [unpushedSamples] and [unpushedRecords]:
      * metrics under the server's names (unknown ones dropped), missing session and workout
@@ -402,22 +424,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
                 samples += Sample(Instant.ofEpochMilli(c.getLong(1)), name, c.getDouble(2))
             }
         }
-        val sessions = ArrayList<SleepSession>()
-        db.rawQuery("SELECT is_nap, avg_hr, score, rem_min, light_min, deep_min, wake_min, stages, start, end_ts, source FROM sleep_sessions WHERE $nights ORDER BY start", nightArgs).use { c ->
-            while (c.moveToNext()) {
-                val raw = JSONArray(c.getString(7))
-                val stages = List(raw.length()) { i -> raw.getJSONArray(i).let { Stage(it.getLong(0), it.getLong(1), it.getInt(2)) } }
-                // The strap's own nights are their stages' span; a restored night carries its own end.
-                val start = if (!c.isNull(9)) Instant.ofEpochMilli(c.getLong(8)) else stages.firstOrNull()?.let { Instant.ofEpochMilli(it.startMs) } ?: continue
-                val end = if (!c.isNull(9)) Instant.ofEpochMilli(c.getLong(9)) else Instant.ofEpochMilli(stages.last().endMs)
-                sessions += SleepSession(
-                    start, end, if (c.getInt(0) == 1) SleepSession.NAP else SleepSession.MAIN,
-                    c.intOrNull(2), c.intOrNull(1), c.intOrNull(3), c.intOrNull(4), c.intOrNull(5), c.intOrNull(6), stages, c.getString(10),
-                )
-            }
-        }
-        // The server keeps one session per start; a later one with the same start replaces it.
-        val byStart = sessions.associateBy { it.start }.values
+        val byStart = sleepSessions(db, nights, nightArgs)
         // The strap's workouts with the owner's changes (D43). An edit can move a workout up to a day,
         // so both are read a day wider than the window, and the result is cut to it.
         val (wide, wideArgs) = between("start", lo?.minus(86_400_000L), hi?.plus(86_400_000L))

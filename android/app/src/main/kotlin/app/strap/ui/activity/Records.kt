@@ -95,12 +95,14 @@ private object DetailMemo {
     private val lock = Mutex()
     private val memo = HashMap<Pair<Instant, Int>, WorkoutDetail?>()
 
-    suspend fun of(api: Reader, w: Workout): WorkoutDetail? {
-        val key = w.start to w.durationS
-        lock.withLock { if (memo.containsKey(key)) return memo[key] }
-        val d = try { api.workoutDetail(w) } catch (_: ApiException) { null }
-        lock.withLock { memo[key] = d }
-        return d
+    /** Each of [ws]'s figures, the ones not worked out yet read in one pass. */
+    suspend fun ofAll(api: Reader, ws: List<Workout>): Map<Workout, WorkoutDetail?> {
+        val missing = lock.withLock { ws.filter { !memo.containsKey(it.start to it.durationS) } }
+        if (missing.isNotEmpty()) {
+            val read = try { api.workoutDetails(missing) } catch (_: ApiException) { missing.associateWith { null } }
+            lock.withLock { read.forEach { (w, d) -> memo[w.start to w.durationS] = d } }
+        }
+        return lock.withLock { ws.associateWith { memo[it.start to it.durationS] } }
     }
 }
 
@@ -115,7 +117,7 @@ suspend fun workoutPlacings(api: Reader, w: Workout, detail: WorkoutDetail?): Li
     val others = api.workouts(day.minusDays(Ranking.YEAR_DAYS), maxOf(day, LocalDate.now()))
         .filter { Sports.kind(it.sport) == kind && it.start != w.start }
     if (others.size + 1 < Ranking.MIN_ENTRIES) return emptyList()
-    val details = others.associateWith { DetailMemo.of(api, it) }
+    val details = DetailMemo.ofAll(api, others)
     val self = w to detail
     val pool = others.map { it to details[it] }
     return Ranking.placings(self, pool, listOf(

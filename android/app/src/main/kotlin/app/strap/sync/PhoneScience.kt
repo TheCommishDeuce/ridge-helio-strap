@@ -73,7 +73,8 @@ class PhoneScience(private val store: LocalStore, private val server: () -> Back
     /** A science over the raw data from [need] until two days after [last]: the last update's when it reaches back far enough. */
     private suspend fun window(last: LocalDate, need: (Zones) -> Instant): Science {
         ready()
-        val zones = owner.zones() ?: return Science(MemoryData(Zones(java.time.ZoneId.systemDefault().id)), store.derived)
+        // Off the main thread: the store has one connection, and a sync or a derive can hold it for seconds.
+        val zones = withContext(Dispatchers.IO) { owner.zones() } ?: return Science(MemoryData(Zones(java.time.ZoneId.systemDefault().id)), store.derived)
         val from = need(zones)
         recent?.takeIf { it.from <= from }?.let { return it.science }
         older?.takeIf { it.first == from to last }?.let { return it.second }
@@ -144,8 +145,8 @@ class PhoneScience(private val store: LocalStore, private val server: () -> Back
         /** The old app synced until the day after this phone's first sync (P7). */
         const val ERA_MARGIN_DAYS = 2L
         private const val INPUTS = "science_inputs"
-        /** Bump when a derive pass's rule changes, so stored rows are worked out again (D37: the load split; D46: short walks are no workouts; D50: the counter reading that holds a day). */
-        private const val RULES = "D50.2"
+        /** Bump when a derive pass's rule changes, so stored rows are worked out again (D37: the load split; D46: short walks are no workouts; D50: the counter reading that holds a day; D54: VO₂max's weight horizon). */
+        private const val RULES = "D54"
         private const val DERIVED_AT = "science_derived_at"
 
         /** Every metric the derive passes write (spec/02). */

@@ -35,9 +35,9 @@ import java.time.format.DateTimeFormatter
 
 /** What Ridge writes to Health Connect, in the words both this page and Health Connect's own "why" screen use. */
 private val WRITTEN = listOf(
-    "Each day: steps, distance, total and active calories, your basal rate, and your heart rate minute by minute as the strap read it.",
-    "Each night: resting heart rate, HRV, blood oxygen and breathing rate, and the sleep itself with its stages. Naps too.",
-    "Workouts as Fitness lists them: the sport and its times, your edits and added sessions included, hidden ones left out.",
+    "Each day: steps and distance hour by hour, total and active calories, your basal rate, and your heart rate minute by minute as the strap read it.",
+    "Each night: resting heart rate, HRV, blood oxygen and breathing rate, and the night's sleep with its stages. Naps stay in Ridge, so an app that shows your last sleep shows the night.",
+    "Workouts: the sport and its times, your edits and added sessions included, hidden ones left out. An openGym session goes as one strength workout in place of the strap's pieces inside it.",
     "Your VO₂max estimate, when there is one.",
 )
 

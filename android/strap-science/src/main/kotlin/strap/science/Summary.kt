@@ -29,7 +29,7 @@ private val MESSAGES = mapOf(
     Vo2max.RHR_OUT_OF_RANGE to "Your 7-day resting-HR median is outside the 40-100 bpm range this model was validated on, so any number here would be a guess.",
     Vo2max.RHR_TOO_NOISY to "Your resting heart rate moved too much this week for the estimate to mean anything (7-day spread above 8 bpm). A few steadier nights will restore it.",
     Vo2max.SRPA_NOT_REPORTED to "This estimate needs one thing we cannot read off the strap: how much deliberate aerobic exercise you actually do in a typical week. Step counts cannot tell training apart from getting around, and guessing moves this number by years. Answer the activity-level question in your profile and the estimate returns.",
-    Freshness.WEIGHT_STALE to "This estimate runs on your BMI, and the weight behind it is more than 14 days old — old enough that we'd be guessing at your mass, so we won't guess at your fitness either. Log a weight and it returns.",
+    Freshness.WEIGHT_STALE to "This estimate runs on your BMI, and the weight behind it is more than ${Vo2max.WEIGHT_MAX_AGE_DAYS} days old — old enough that we'd be guessing at your mass, so we won't guess at your fitness either. Log a weight and it returns.",
     Sleep.SRI_WINDOW_TOO_SHORT to "Sleep regularity needs seven consecutive nights of recorded sleep — wear the strap overnight until the week is complete and this comes back.",
     Freshness.DOB_MISSING to "We need your date of birth to set your age-based sleep need before a debt can be tracked.",
     Freshness.NO_NIGHTS_IN_WINDOW to "No sleep has been recorded in the last two weeks, so there is no window to compute a debt over — wear the strap overnight and this comes back.",

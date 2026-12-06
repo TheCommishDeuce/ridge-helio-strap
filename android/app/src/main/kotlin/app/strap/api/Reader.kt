@@ -49,6 +49,9 @@ interface Reader {
     /** One workout's own load, zones and heart rate; null without a profile or resting HR. */
     suspend fun workoutDetail(workout: Workout): WorkoutDetail?
 
+    /** [workoutDetail] for many workouts at once, read in one pass over their days. */
+    suspend fun workoutDetails(workouts: List<Workout>): Map<Workout, WorkoutDetail?>
+
     /** The same for any window (an openGym session, a Dawarich track); null without a profile or resting HR. */
     suspend fun windowDetail(start: Instant, end: Instant): WorkoutDetail?
 

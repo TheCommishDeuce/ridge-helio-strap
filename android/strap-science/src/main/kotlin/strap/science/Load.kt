@@ -36,6 +36,12 @@ internal object Vo2max {
     const val RHR_OUT_OF_RANGE = "rhr_median_outside_validated_range"
     const val RHR_TOO_NOISY = "rhr_7d_mad_above_8_bpm"
     const val SRPA_NOT_REPORTED = "srpa_not_reported"
+    /**
+     * How old the weight behind the BMI may be (D54). Longer than [Freshness.WEIGHT_MAX_AGE_DAYS]:
+     * the BMI term is 0.6 ml/kg/min per unit, so even a 5 kg drift moves the estimate about 1,
+     * well inside its ±5 error, while a weigh-in every two weeks left the number off for days.
+     */
+    const val WEIGHT_MAX_AGE_DAYS = 90
     private val SRPA_METS = doubleArrayOf(0.0, 0.32, 1.06, 1.76, 3.03)
 
     fun srpaMets(srpa: Int): Double = SRPA_METS[srpa.coerceIn(0, SRPA_METS.size - 1)]
@@ -49,7 +55,7 @@ internal object Vo2max {
 
     fun profileReason(prof: ProfileAsOf, day: LocalDate): String? = when {
         prof.srpa == null -> SRPA_NOT_REPORTED
-        Freshness.weightIsStale(prof.weightAsOf, day) -> Freshness.WEIGHT_STALE
+        Freshness.weightAgeDays(prof.weightAsOf, day) > WEIGHT_MAX_AGE_DAYS -> Freshness.WEIGHT_STALE
         else -> null
     }
 

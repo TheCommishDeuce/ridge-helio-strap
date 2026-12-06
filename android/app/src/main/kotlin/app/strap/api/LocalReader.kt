@@ -78,6 +78,13 @@ class LocalReader(
         return on(day) { s -> s.workoutDetail(workout.start, workout.durationS) }
     }
 
+    override suspend fun workoutDetails(workouts: List<Workout>): Map<Workout, WorkoutDetail?> {
+        if (workouts.isEmpty()) return emptyMap()
+        val days = workouts.map { it.start.atZone(ZoneId.systemDefault()).toLocalDate() }
+        // One window over all their days, not one per day: a year of records read the store once (0.10.0's records card).
+        return over(days.min(), days.max()) { s -> workouts.associateWith { s.workoutDetail(it.start, it.durationS) } }
+    }
+
     override suspend fun windowDetail(start: Instant, end: Instant): WorkoutDetail? =
         on(zones().dateOf(start)) { s -> s.workoutDetail(start, java.time.Duration.between(start, end).seconds.toInt()) }
 
@@ -115,7 +122,8 @@ class LocalReader(
     }
 
     /** The owner's day boundaries (D31); the phone's zone until one is recorded. */
-    private fun zones(): strap.science.Zones = owner.zones() ?: strap.science.Zones(ZoneId.systemDefault().id)
+    /** Read off the main thread, which would otherwise wait for the store behind a sync or a derive. */
+    private suspend fun zones(): strap.science.Zones = withContext(Dispatchers.IO) { owner.zones() } ?: strap.science.Zones(ZoneId.systemDefault().id)
 
     /** Over the science that shows [day]. */
     private suspend fun <T> on(day: LocalDate, block: (Science) -> T): T = science.at(day).let { s -> off { block(s) } }

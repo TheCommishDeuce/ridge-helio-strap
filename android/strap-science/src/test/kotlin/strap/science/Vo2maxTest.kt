@@ -64,12 +64,15 @@ class Vo2maxTest {
     }
 
     @Test
-    fun `no weight, or a stale one, withholds and is never defaulted`() {
+    fun `no weight, or one over 90 days old, withholds and is never defaulted`() {
         assertNull(derive(weightDay = null).second.get(day, "vo2max_estimate"))
-        val (fresh, freshStore) = derive(weightDay = day.minusDays(14))
-        assertNotNull(freshStore.get(day, "vo2max_estimate"))
-        assertNull(fresh.vo2maxWithholdReason(day))
-        for (back in listOf(15L, 200L)) {
+        // Past the 14 days energy caveats at, the estimate still runs (D54).
+        for (back in listOf(15L, 90L)) {
+            val (fresh, freshStore) = derive(weightDay = day.minusDays(back))
+            assertNotNull(freshStore.get(day, "vo2max_estimate"))
+            assertNull(fresh.vo2maxWithholdReason(day))
+        }
+        for (back in listOf(91L, 200L)) {
             val (stale, staleStore) = derive(weightDay = day.minusDays(back))
             assertNull(staleStore.get(day, "vo2max_estimate"))
             assertEquals(Freshness.WEIGHT_STALE, stale.vo2maxWithholdReason(day))

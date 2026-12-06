@@ -23,6 +23,9 @@ class OpenGymSync(private val store: LocalStore, private val vault: KeyVault) {
     private val lock = Mutex()
     private val _changes = MutableStateFlow(0)
 
+    /** Told the start of the earliest session that changed in a pull (added, edited or gone): the Health Connect export (D53). */
+    @Volatile var onChanged: ((Instant) -> Unit)? = null
+
     /** Bumped whenever the stored sessions change, so a shown Fitness tab reloads. */
     val changes: StateFlow<Int> = _changes.asStateFlow()
 
@@ -41,7 +44,10 @@ class OpenGymSync(private val store: LocalStore, private val vault: KeyVault) {
             if (force || store.metaValue(REV) != rev.toString()) {
                 val body = client.data()
                 val (sessions, custom) = OpenGymFormat.parse(body)
+                val before = store.gymSessions(Instant.EPOCH, Instant.now().plus(Duration.ofDays(1))).toSet()
                 store.replaceGym(sessions)
+                val after = store.gymSessions(Instant.EPOCH, Instant.now().plus(Duration.ofDays(1))).toSet()
+                ((before - after) + (after - before)).minOfOrNull { it.start }?.let { onChanged?.invoke(it) }
                 _changes.value++
                 store.setMetaValue(CUSTOM, JSONObject(custom).toString())
                 store.setMetaValue(REV, body.optLong("rev", rev).toString())

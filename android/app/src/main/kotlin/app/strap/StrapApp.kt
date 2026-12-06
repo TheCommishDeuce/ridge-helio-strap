@@ -69,6 +69,8 @@ class StrapApp : Application() {
         zones.record() // a backstop for a change the broadcast missed (D31)
         background.scheduleBackup(vault.loadServer() != null)
         science.onDerived = { from -> healthConnect.touched(from); exportHealth() }
+        // An openGym session added, edited or deleted changes the workouts Health Connect gets (D44, D53).
+        openGym.onChanged = { at -> healthConnect.touched((owner.zones()?.dateOf(at) ?: java.time.LocalDate.ofInstant(at, java.time.ZoneId.systemDefault()))); exportHealth() }
         restore // wires the one-time backfill of the server's history into the science
         app.strap.ui.widget.WidgetUpdater.watch(this)
         app.strap.ui.shell.Shortcut.publish(this)
