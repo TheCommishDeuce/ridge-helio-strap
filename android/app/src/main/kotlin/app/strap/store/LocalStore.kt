@@ -321,29 +321,56 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
 
     // ── outbox for the server push ──────────────────────────────────────────
 
-    /** Up to [limit] unsent samples, oldest first, as the server's JSON shape. Keys identify them for [markSamplesPushed]. */
-    fun unpushedSamples(limit: Int): List<Pair<Pair<String, Long>, JSONObject>> = readableDatabase.rawQuery(
+    /** One sample waiting for the server. */
+    class UnsentSample(val metric: String, val ts: Long, val value: Double) {
+        /** The server's shape. */
+        fun toJson(): JSONObject = JSONObject().put("metric", metric).put("ts", ts).put("value", value)
+    }
+
+    /** Up to [limit] unsent samples, oldest first. */
+    fun unpushedSamples(limit: Int): List<UnsentSample> = readableDatabase.rawQuery(
         "SELECT metric, ts, value FROM samples WHERE pushed = 0 ORDER BY ts LIMIT ?", arrayOf(limit.toString()),
     ).use { c ->
         buildList {
-            while (c.moveToNext()) {
-                add((c.getString(0) to c.getLong(1)) to JSONObject().put("metric", c.getString(0)).put("ts", c.getLong(1)).put("value", c.getDouble(2)))
+            while (c.moveToNext()) add(UnsentSample(c.getString(0), c.getLong(1), c.getDouble(2)))
+        }
+    }
+
+    /** Marks [sent] as on the server. A sync can store a new value while they upload: that one still waits. */
+    fun markSamplesPushed(sent: List<UnsentSample>) = transaction { db ->
+        val st = db.compileStatement("UPDATE samples SET pushed = 1 WHERE metric = ? AND ts = ? AND value = ?")
+        for (s in sent) {
+            st.bindString(1, s.metric); st.bindLong(2, s.ts); st.bindDouble(3, s.value); st.executeUpdateDelete(); st.clearBindings()
+        }
+    }
+
+    /**
+     * The oldest unsent sleep sessions, workouts and counter readings, in the server's JSON shape
+     * and at most as many as it takes in one request ([RECORD_CAPS]); null when none wait. They
+     * are marked as on their way until [settleRecords]: a row a sync writes meanwhile is stored
+     * as unsent, so it is never taken for one of these.
+     */
+    fun takeUnpushedRecords(): JSONObject? {
+        val db = writableDatabase
+        var taken = 0
+        transaction {
+            for ((table, cap) in RECORD_CAPS) {
+                val key = if (table == "daily_totals") "read_at" else "start"
+                db.compileStatement("UPDATE $table SET pushed = $ON_ITS_WAY WHERE $key IN (SELECT $key FROM $table WHERE pushed = 0 ORDER BY $key LIMIT $cap)")
+                    .use { taken += it.executeUpdateDelete() }
             }
         }
+        return if (taken == 0) null else recordsOnTheirWay(db)
     }
 
-    fun markSamplesPushed(keys: List<Pair<String, Long>>) = transaction { db ->
-        val st = db.compileStatement("UPDATE samples SET pushed = 1 WHERE metric = ? AND ts = ?")
-        for ((metric, ts) in keys) {
-            st.bindString(1, metric); st.bindLong(2, ts); st.executeUpdateDelete(); st.clearBindings()
-        }
+    /** After an upload: what [takeUnpushedRecords] took is on the server when [sent], else waits again. */
+    fun settleRecords(sent: Boolean) = transaction { db ->
+        for (table in RECORD_CAPS.keys) db.execSQL("UPDATE $table SET pushed = ${if (sent) 1 else 0} WHERE pushed = $ON_ITS_WAY")
     }
 
-    /** Unsent sleep sessions, workouts and counter readings, in the server's JSON shape. */
-    fun unpushedRecords(): JSONObject {
-        val db = readableDatabase
+    private fun recordsOnTheirWay(db: SQLiteDatabase): JSONObject {
         val sleep = JSONArray()
-        db.rawQuery("SELECT is_nap, avg_hr, score, rem_min, light_min, deep_min, wake_min, stages FROM sleep_sessions WHERE pushed = 0 ORDER BY start", null).use { c ->
+        db.rawQuery("SELECT is_nap, avg_hr, score, rem_min, light_min, deep_min, wake_min, stages FROM sleep_sessions WHERE pushed = $ON_ITS_WAY ORDER BY start", null).use { c ->
             while (c.moveToNext()) {
                 val stages = JSONArray(c.getString(7))
                 if (stages.length() == 0) continue // no window without stages; nothing for the science to use
@@ -357,14 +384,14 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
             }
         }
         val workouts = JSONArray()
-        db.rawQuery("SELECT start, sport, duration_s, calories, avg_hr, max_hr, min_hr FROM workouts WHERE pushed = 0 ORDER BY start", null).use { c ->
+        db.rawQuery("SELECT start, sport, duration_s, calories, avg_hr, max_hr, min_hr FROM workouts WHERE pushed = $ON_ITS_WAY ORDER BY start", null).use { c ->
             while (c.moveToNext()) {
                 workouts.put(JSONObject().put("start_ts", c.getLong(0)).put("sport", c.getInt(1)).put("duration_s", c.getInt(2))
                     .put("calories", c.getInt(3)).put("avg_hr", c.getInt(4)).put("max_hr", c.getInt(5)).put("min_hr", c.getInt(6)))
             }
         }
         val totals = JSONArray()
-        db.rawQuery("SELECT read_at, steps, distance_m, calories FROM daily_totals WHERE pushed = 0 ORDER BY read_at", null).use { c ->
+        db.rawQuery("SELECT read_at, steps, distance_m, calories FROM daily_totals WHERE pushed = $ON_ITS_WAY ORDER BY read_at", null).use { c ->
             while (c.moveToNext()) {
                 totals.put(JSONObject().put("read_at", c.getLong(0)).put("steps", c.getLong(1)).put("distance_m", c.getLong(2)).put("calories", c.getLong(3)))
             }
@@ -397,7 +424,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
     }
 
     /**
-     * Everything stored, as the server receives it from [unpushedSamples] and [unpushedRecords]:
+     * Everything stored, as the server receives it from [unpushedSamples] and [takeUnpushedRecords]:
      * metrics under the server's names (unknown ones dropped), missing session and workout
      * fields as 0, sessions without stages left out, and per day the one counter reading
      * that holds it (`CounterDays`, D50), filed on the local date it was read. [zones], [profile] and [weights] are the
@@ -406,10 +433,6 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
      */
     fun scienceData(zones: Zones, profile: Profile?, weights: List<WeightEntry>, from: Instant? = null, until: Instant? = null): MemoryData {
         val db = readableDatabase
-        fun between(column: String, lo: Long?, hi: Long?): Pair<String, Array<String>> =
-            listOfNotNull(lo?.let { "$column >= ?" to it }, hi?.let { "$column < ?" to it }).let { bounds ->
-                (if (bounds.isEmpty()) "1" else bounds.joinToString(" AND ") { it.first }) to bounds.map { it.second.toString() }.toTypedArray()
-            }
         val lo = from?.toEpochMilli()
         val hi = until?.toEpochMilli()
         val (inside, insideArgs) = between("ts", lo, hi)
@@ -425,18 +448,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
             }
         }
         val byStart = sleepSessions(db, nights, nightArgs)
-        // The strap's workouts with the owner's changes (D43). An edit can move a workout up to a day,
-        // so both are read a day wider than the window, and the result is cut to it.
-        val (wide, wideArgs) = between("start", lo?.minus(86_400_000L), hi?.plus(86_400_000L))
-        val strapWorkouts = ArrayList<Workout>()
-        db.rawQuery("SELECT start, sport, duration_s, calories, avg_hr, max_hr, min_hr FROM workouts WHERE $wide ORDER BY start", wideArgs).use { c ->
-            while (c.moveToNext()) {
-                strapWorkouts += Workout(Instant.ofEpochMilli(c.getLong(0)), c.getInt(1), c.getInt(2), c.intOrNull(3), null, c.intOrNull(4), c.intOrNull(5), c.intOrNull(6))
-            }
-        }
-        val overlays = sessionRows("deleted = 0 AND $wide", *wideArgs).map { it.overlay }
-        val walks = shortWalks(zones, profile, from?.minusSeconds(86_400), until?.plusSeconds(86_400)).mapTo(HashSet()) { it.start }
-        val workouts = Sessions.apply(strapWorkouts, overlays, walks).filter { w -> (lo == null || w.start.toEpochMilli() >= lo) && (hi == null || w.start.toEpochMilli() < hi) }
+        val workouts = workouts(zones, profile, from, until)
         // The server's day counters as restored, then this phone's own readings over them by the
         // server's rule: a strap reading replaces one read no later, or with no read time, or from the cloud.
         val totals = LinkedHashMap<LocalDate, DeviceDailyTotal>()
@@ -467,6 +479,33 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
         }
         return MemoryData(zones, samples, byStart, workouts, totals.values, profile, weights)
     }
+
+    /**
+     * The strap's workouts with the owner's changes (D43), short walks left out (D46), that start
+     * from [from] until [until]; null bounds read everything. Reads no raw samples but a short
+     * workout's own steps, so a long range is quick.
+     */
+    fun workouts(zones: Zones, profile: Profile?, from: Instant?, until: Instant?): List<Workout> {
+        // An edit can move a workout up to a day, so both are read a day wider, and the result is cut.
+        val wideFrom = from?.minusSeconds(86_400)
+        val wideUntil = until?.plusSeconds(86_400)
+        val (wide, wideArgs) = between("start", wideFrom?.toEpochMilli(), wideUntil?.toEpochMilli())
+        val strapWorkouts = ArrayList<Workout>()
+        readableDatabase.rawQuery("SELECT start, sport, duration_s, calories, avg_hr, max_hr, min_hr FROM workouts WHERE $wide ORDER BY start", wideArgs).use { c ->
+            while (c.moveToNext()) {
+                strapWorkouts += Workout(Instant.ofEpochMilli(c.getLong(0)), c.getInt(1), c.getInt(2), c.intOrNull(3), null, c.intOrNull(4), c.intOrNull(5), c.intOrNull(6))
+            }
+        }
+        val overlays = sessionRows("deleted = 0 AND $wide", *wideArgs).map { it.overlay }
+        val walks = shortWalks(zones, profile, wideFrom, wideUntil).mapTo(HashSet()) { it.start }
+        return Sessions.apply(strapWorkouts, overlays, walks).filter { w -> (from == null || w.start >= from) && (until == null || w.start < until) }
+    }
+
+    /** [column] from [lo] until [hi] as a WHERE clause and its arguments; a null bound is open. */
+    private fun between(column: String, lo: Long?, hi: Long?): Pair<String, Array<String>> =
+        listOfNotNull(lo?.let { "$column >= ?" to it }, hi?.let { "$column < ?" to it }).let { bounds ->
+            (if (bounds.isEmpty()) "1" else bounds.joinToString(" AND ") { it.first }) to bounds.map { it.second.toString() }.toTypedArray()
+        }
 
     private class NightSpan(val start: Long, val endTs: Long?, val stagesEnd: Long?)
 
@@ -548,13 +587,8 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
         "SELECT MIN(t) FROM (SELECT MIN(ts) t FROM samples UNION ALL SELECT MIN(start) FROM sleep_sessions UNION ALL SELECT MIN(start) FROM workouts)", null,
     ).use { if (it.moveToFirst() && !it.isNull(0)) Instant.ofEpochMilli(it.getLong(0)) else null }
 
-    /** Marks everything [unpushedRecords] returned as sent. Only called after the server accepted it. */
-    fun markRecordsPushed() = transaction { db ->
-        for (table in listOf("sleep_sessions", "workouts", "daily_totals")) db.execSQL("UPDATE $table SET pushed = 1 WHERE pushed = 0")
-    }
-
     fun unpushedCounts(): Map<String, Int> = listOf("samples", "sleep_sessions", "workouts", "daily_totals").associateWith { t ->
-        readableDatabase.rawQuery("SELECT COUNT(*) FROM $t WHERE pushed = 0", null).use { it.moveToFirst(); it.getInt(0) }
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM $t WHERE pushed <> 1", null).use { it.moveToFirst(); it.getInt(0) }
     }
 
     /** Runs [block] in one transaction: a re-derive writes hundreds of rows. */
@@ -735,6 +769,12 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
         private const val STRESS_BACKFILL_CURSOR = "stress_backfill_cursor" // epoch millis
         private const val BATTERY = "battery" // "percent@epochMillis"
         private const val UNDERIVED = "underived_from" // epoch millis
+
+        /** `pushed` while a record is in an upload that has not ended: neither waiting (0) nor sent (1). */
+        private const val ON_ITS_WAY = 2
+
+        /** The most of each the server takes in one request (server `ingest/models.py`); it refuses the whole request over it. */
+        private val RECORD_CAPS = linkedMapOf("sleep_sessions" to 200, "workouts" to 500, "daily_totals" to 400)
 
         /** The phone's metric names → the server's (server/src/strap_server/ingest/upsert.py METRIC_NAMES). */
         val SERVER_METRICS = mapOf(

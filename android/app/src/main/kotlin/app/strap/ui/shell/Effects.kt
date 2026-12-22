@@ -70,15 +70,22 @@ fun LiveSteps(app: StrapApp, shell: Shell) {
     }
 }
 
-/** Today's data for [day], or why it could not load: shared by Today and Recovery, reloaded after a sync and every derive. */
+/**
+ * Today's data for [day], or why it could not load: shared by Today, its timeline and Recovery,
+ * reloaded after a sync and every derive. Only while one of them is open ([needed]): the other
+ * tabs share the picked day, and their own reads of it would wait behind these.
+ */
 class TodayLoad(val data: TodayData?, val error: String?)
 
 @Composable
-fun rememberToday(api: Reader, day: LocalDate, sync: SyncState, version: Int): State<TodayLoad> {
+fun rememberToday(api: Reader, day: LocalDate, sync: SyncState, version: Int, needed: Boolean): State<TodayLoad> {
     val state = remember { mutableStateOf(TodayLoad(null, null)) }
-    LaunchedEffect(api, day, sync is SyncState.Finished, version) {
+    val wanted = listOf(api, day, sync is SyncState.Finished, version)
+    var loaded by remember { mutableStateOf<List<Any>?>(null) }
+    LaunchedEffect(wanted, needed) {
+        if (!needed || loaded == wanted) return@LaunchedEffect
         state.value = try {
-            TodayLoad(loadToday(api, day), null)
+            TodayLoad(loadToday(api, day), null).also { loaded = wanted }
         } catch (e: ApiException) {
             TodayLoad(state.value.data, e.message)
         }

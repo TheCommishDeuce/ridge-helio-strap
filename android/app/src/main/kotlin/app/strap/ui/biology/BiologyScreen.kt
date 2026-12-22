@@ -112,7 +112,7 @@ private suspend fun load(api: Reader, owner: Owner, today: LocalDate): BiologyDa
         r.flags["tst_min"]?.jsonPrimitive?.doubleOrNull?.let { r.day to BioAge.NightRow(it, r.flags["sri"]?.jsonPrimitive?.doubleOrNull) }
     }.toMap()
     val zone = ZoneId.systemDefault()
-    val strength = api.workouts(from, today).filter { it.sport in BioAge.STRENGTH_SPORTS }
+    val strength = api.workoutList(from, today).filter { it.sport in BioAge.STRENGTH_SPORTS }
         .groupBy { it.start.atZone(zone).toLocalDate() }.mapValues { (_, ws) -> ws.sumOf { it.durationS } / 60.0 }
     fun asOf(d: LocalDate) = BioAge.asOf(d, profile?.dob, profile?.sex, daily.getValue("rhr_daily"), wornSteps, nights, strength)
     val now = asOf(today)

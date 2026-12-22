@@ -8,7 +8,12 @@ import app.strap.at
 import app.strap.day
 import app.strap.dayOfSamples
 import app.strap.sync
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Test
 import strap.science.Derived
 import strap.science.Profile
@@ -16,7 +21,9 @@ import strap.science.Zones
 import java.time.LocalDate
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class PhoneScienceTest : PhoneTest() {
@@ -151,5 +158,75 @@ class PhoneScienceTest : PhoneTest() {
         assertTrue(phone.science.at(day("2026-06-01")) === june, "kept for the next read of that day")
         val range = phone.science.over(day("2026-06-01"), day("2026-06-01"))
         assertEquals(144, range.data.samples("hr", at("2026-06-01", "00:00"), at("2026-06-02", "00:00")).size)
+    }
+
+    /** A phone with data every tenth day of the last 120, worked out, then once more for today as a sync does. */
+    private suspend fun lived(): Pair<Phone, LocalDate> {
+        val phone = Phone(null)
+        val today = LocalDate.now(java.time.ZoneId.of(ZONE))
+        phone.synced(*(12L downTo 0L).map { today.minusDays(it * 10).toString() }.toTypedArray())
+        phone.science.update(null)
+        phone.science.update(at(today.toString(), "00:30"))
+        return phone to today
+    }
+
+    @Test
+    fun `the last week and the evening before it need no window of their own`() = runTest {
+        val (phone, today) = lived()
+        val recent = phone.science.at(today)
+        for (d in 1L..7L) assertSame(recent, phone.science.at(today.minusDays(d)), "$d days back")
+        assertSame(recent, phone.science.over(today.minusDays(6), today))
+    }
+
+    @Test
+    fun `every read around an older day shares one window, asked for together or not`() = runBlocking {
+        val (phone, today) = lived()
+        val day = today.minusDays(40)
+        val reads: List<suspend () -> strap.science.Science> = listOf(
+            { phone.science.over(day, day) }, { phone.science.at(day) }, { phone.science.at(day.minusDays(1)) },
+            { phone.science.over(day.minusDays(6), day) }, { phone.science.at(day.plusDays(3)) },
+        )
+        val got = withContext(Dispatchers.Default) { reads.map { async { it() } }.awaitAll() }
+        got.forEachIndexed { i, s -> assertSame(got[0], s, "read $i loaded its own") }
+        assertEquals(144, got[0].data.samples("hr", at(day.toString(), "00:00"), at(day.plusDays(1).toString(), "00:00")).size)
+    }
+
+    @Test
+    fun `an older window outlives a derive that did not reach it, not one that did`() = runTest {
+        val (phone, today) = lived()
+        val day = today.minusDays(60)
+        val before = phone.science.at(day)
+        phone.synced(today.toString())
+        assertNull(phone.science.update(at(today.toString(), "00:30")))
+        assertSame(before, phone.science.at(day))
+        // Data for a day inside the window, read through a day the derive's own window starts too late for.
+        val late = day.plusDays(5)
+        phone.store.save(sync(at(late.toString(), "22:00"), samples = dayOfSamples(late.toString(), 5)), 70)
+        assertNull(phone.science.catchUp())
+        val after = phone.science.at(late.minusDays(1))
+        assertNotSame(before, after)
+        assertEquals(288, after.data.samples("hr", at(late.toString(), "00:00"), at(late.plusDays(1).toString(), "00:00")).size)
+    }
+
+    @Test
+    fun `the workout list is the workouts without the samples`() = runTest {
+        val (phone, today) = lived()
+        val day = today.minusDays(50)
+        fun t(time: String) = at(day.toString(), time)
+        phone.store.save(sync(t("22:00"), workouts = listOf("08:00" to 1, "12:00" to 9, "18:00" to 52).map { (time, sport) ->
+            strap.protocol.model.Workout(t(time), sport, 3000, 300, 120, 150, 90)
+        }), 70)
+        phone.owner.setProfile(Profile(180f, "m", day("1990-05-01"), 2))
+        val vault = app.strap.pairing.KeyVault(phone.context)
+        val api = app.strap.api.LocalReader(phone.science, phone.store, phone.owner, app.strap.integrations.OpenGymSync(phone.store, vault), app.strap.integrations.Dawarich(vault))
+        phone.owner.hideWorkout(api.workouts(day, day).single { it.start == t("08:00") })
+        phone.owner.editWorkout(api.workouts(day, day).single { it.start == t("12:00") }, 9, t("12:10"), t("12:40"))
+        phone.owner.addSession(52, t("20:00"), t("21:00"))
+        phone.science.catchUp()
+        val full = api.workouts(day, day)
+        val list = api.workoutList(day, day)
+        assertEquals(listOf(t("20:00"), t("18:00"), t("12:10")), list.map { it.start })
+        assertEquals(full.map { Triple(it.start, it.sport, it.durationS) }, list.map { Triple(it.start, it.sport, it.durationS) })
+        assertTrue(api.workoutList(day.plusDays(1), today).isEmpty())
     }
 }

@@ -137,3 +137,31 @@ class FakeServer(
         deletedSessions += id
     }
 }
+
+/** A real HTTP server on this machine, one request at a time: [answer] gets "METHOD /path" and the body, and gives the status and the reply. */
+class Http(private val answer: (String, String) -> Pair<Int, String>) : AutoCloseable {
+    private val socket = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+    val url = "http://127.0.0.1:${socket.localPort}"
+
+    init {
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (!socket.isClosed) try {
+                socket.accept().use(::serve)
+            } catch (_: java.io.IOException) {
+                // the socket closed, or a client went away
+            }
+        }
+    }
+
+    private fun serve(s: java.net.Socket) {
+        val input = s.getInputStream().buffered()
+        val head = StringBuilder()
+        while (!head.endsWith("\r\n\r\n")) { val c = input.read(); if (c < 0) return; head.append(c.toChar()) }
+        val length = Regex("(?i)content-length: (\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
+        val (code, reply) = answer(head.lineSequence().first().substringBeforeLast(' '), String(input.readNBytes(length)))
+        val body = reply.toByteArray()
+        s.getOutputStream().run { write("HTTP/1.1 $code X\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body); flush() }
+    }
+
+    override fun close() = socket.close()
+}

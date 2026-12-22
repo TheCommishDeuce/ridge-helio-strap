@@ -119,12 +119,16 @@ object OpenGymFormat {
 /** openGym over HTTP (spec/03 §1). Reads only; the one write is redeeming a pairing code. */
 class OpenGymClient(private val link: OpenGymLink) {
     /** `rev` of the profile state: cheap, so a pull happens only when it moved. */
-    suspend fun rev(): Long = JSONObject(ok(call(SERVICE, "GET", link.baseUrl + "/api/data/rev", link.token))).getLong("rev")
+    suspend fun rev(): Long = json(call(SERVICE, "GET", link.baseUrl + "/api/data/rev", link.token)) { it.getLong("rev") }
 
-    suspend fun data(): JSONObject = JSONObject(ok(call(SERVICE, "GET", link.baseUrl + "/api/data", link.token)))
+    suspend fun data(): JSONObject = json(call(SERVICE, "GET", link.baseUrl + "/api/data", link.token)) { it }
 
     /** Keeps the token alive: openGym renews a token past half its life when it is used here. */
-    suspend fun me(): JSONObject = JSONObject(ok(call(SERVICE, "GET", link.baseUrl + "/api/me", link.token)))
+    suspend fun me(): JSONObject = json(call(SERVICE, "GET", link.baseUrl + "/api/me", link.token)) { it }
+
+    /** The reply as JSON; a 200 that isn't (a login or proxy page) is a failure like any other. */
+    private fun <T> json(r: Reply, read: (JSONObject) -> T): T =
+        try { read(JSONObject(ok(r))) } catch (e: JSONException) { throw ApiException("openGym sent something Ridge can't read. Check its address in Settings.", e) }
 
     private fun ok(r: Reply): String = when (r.code) {
         200 -> r.body

@@ -31,13 +31,20 @@ class PhoneScience(private val store: LocalStore, private val server: () -> Back
     var backfill: (suspend () -> String?)? = null
     private val lock = Mutex()
 
-    /** The science the last update left: its raw data from [Window.from] on, to the present. */
-    private class Window(val from: Instant, val science: Science)
+    /** A science over the raw data from [from] until [until] (null: to the present). */
+    private class Window(val from: Instant, val until: Instant?, val science: Science) {
+        fun covers(from: Instant, until: Instant) = this.from <= from && (this.until == null || this.until >= until)
+    }
 
+    /** What the last update left. */
     @Volatile private var recent: Window? = null
 
-    /** One older window, for a screen showing days before [recent] reaches: ((its start, last day), science). */
-    @Volatile private var older: Pair<Pair<Instant, LocalDate>, Science>? = null
+    /** One older window, for a screen showing days before [recent] reaches. Set under [windows]. */
+    @Volatile private var older: Window? = null
+    private val windows = Any()
+
+    /** One older window loads at a time: a screen's reads of one day ask together, and the first one's serves them all. */
+    private val loading = Mutex()
     private val _version = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     /** Told after every update which day it reached back to (null: nothing new): the Health Connect export (D45). */
@@ -70,17 +77,31 @@ class PhoneScience(private val store: LocalStore, private val server: () -> Back
         if (recent == null) catchUp()
     }
 
-    /** A science over the raw data from [need] until two days after [last]: the last update's when it reaches back far enough. */
+    /**
+     * A science over the raw data from [need] until two days after [last], or more: the last
+     * update's when it reaches back far enough, else the older one kept, else a new one. That one
+     * is read [NEAR_DAYS] wider on both sides, and as far back as [at] needs, so the other reads
+     * of the same day and the days beside it find it.
+     */
     private suspend fun window(last: LocalDate, need: (Zones) -> Instant): Science {
         ready()
         // Off the main thread: the store has one connection, and a sync or a derive can hold it for seconds.
         val zones = withContext(Dispatchers.IO) { owner.zones() } ?: return Science(MemoryData(Zones(java.time.ZoneId.systemDefault().id)), store.derived)
         val from = need(zones)
-        recent?.takeIf { it.from <= from }?.let { return it.science }
-        older?.takeIf { it.first == from to last }?.let { return it.second }
-        return withContext(Dispatchers.Default) {
-            Science(store.scienceData(zones, owner.profile(), owner.weights(), from, zones.start(last.plusDays(2))), store.derived)
-        }.also { older = (from to last) to it }
+        val until = zones.start(last.plusDays(2))
+        fun kept() = (recent?.takeIf { it.covers(from, until) } ?: older?.takeIf { it.covers(from, until) })?.science
+        return kept() ?: loading.withLock {
+            kept() ?: withContext(Dispatchers.Default) {
+                val made = _version.value
+                val wideFrom = minOf(from, zones.rawFrom(last.minusDays(NEAR_DAYS)))
+                val wideUntil = zones.start(last.plusDays(2 + NEAR_DAYS))
+                val science = Science(store.scienceData(zones, owner.profile(), owner.weights(), wideFrom, wideUntil), store.derived)
+                // Kept in here, so a screen that moved on meanwhile still leaves it to the next one;
+                // not when an update came in between, whose data it may lack.
+                synchronized(windows) { if (_version.value == made) older = Window(wideFrom, wideUntil, science) }
+                science
+            }
+        }
     }
 
     /**
@@ -121,14 +142,18 @@ class PhoneScience(private val store: LocalStore, private val server: () -> Back
             }
             if (from == null && recent != null) return@withContext null
             val started = System.nanoTime()
-            // From the window today's screens need too, so the derive's data serves them after.
-            val window = zones.rawFrom(minOf(from ?: LocalDate.MAX, zones.dateOf(Instant.now())))
+            // From the window the screens need for the last week too, so the derive's data serves them after.
+            val window = zones.rawFrom(minOf(from ?: LocalDate.MAX, zones.dateOf(Instant.now()).minusDays(NEAR_DAYS)))
             val science = Science(store.scienceData(zones, owner.profile(), owner.weights(), window), store.derived)
             val days = if (from == null) emptyList() else store.batch { science.rederive(since = from) }
             pending?.let(store::clearUnderived)
-            recent = Window(window, science)
-            older = null
-            _version.value++
+            synchronized(windows) {
+                recent = Window(window, null, science)
+                // An older window that ends before the first day worked out again still holds what the store
+                // does. A day apart: a workout or a change to one can reach over midnight.
+                older = older?.takeIf { w -> from == null || w.until!! <= zones.start(from.minusDays(1)) }
+                _version.value++
+            }
             onDerived?.invoke(from)
             if (from != null) {
                 store.setMetaValue(INPUTS, inputs)
@@ -144,6 +169,9 @@ class PhoneScience(private val store: LocalStore, private val server: () -> Back
     companion object {
         /** The old app synced until the day after this phone's first sync (P7). */
         const val ERA_MARGIN_DAYS = 2L
+
+        /** Days beside a shown one that a window reaches too: the week strips', and the evening before the first of them. */
+        const val NEAR_DAYS = 7L
         private const val INPUTS = "science_inputs"
         /** Bump when a derive pass's rule changes, so stored rows are worked out again (D37: the load split; D46: short walks are no workouts; D50: the counter reading that holds a day; D54: VO₂max's weight horizon). */
         private const val RULES = "D54"

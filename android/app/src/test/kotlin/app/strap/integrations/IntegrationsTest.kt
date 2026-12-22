@@ -1,10 +1,13 @@
 package app.strap.integrations
 
+import app.strap.Http
 import app.strap.Phone
 import app.strap.PhoneTest
+import app.strap.api.ApiException
 import app.strap.at
 import app.strap.pairing.DawarichLink
 import app.strap.pairing.OpenGymLink
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Test
 import java.time.Instant
@@ -247,5 +250,14 @@ class IntegrationsTest : PhoneTest() {
         assertEquals("https://dawarich.example.com/sub", tracks.baseUrl)
         assertFalse("k".repeat(64) in tracks.toString())
         assertNull(DawarichLink.parse("ftp://dawarich.example.com", "k".repeat(64)))
+    }
+
+    @Test
+    fun `a page in place of openGym's answer is a failed pull, not a crash`() = runBlocking {
+        for (page in listOf("<html>login</html>", "{}", "")) Http { _, _ -> 200 to page }.use { h ->
+            val client = OpenGymClient(OpenGymLink(h.url, "x"))
+            assertTrue(runCatching { client.rev() }.exceptionOrNull() is ApiException, "rev answered with: $page")
+            if (page != "{}") assertTrue(runCatching { client.data() }.exceptionOrNull() is ApiException, "data answered with: $page")
+        }
     }
 }

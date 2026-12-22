@@ -63,6 +63,11 @@ class LocalReader(
         }.sortedByDescending { it.start }
     }
 
+    override suspend fun workoutList(from: LocalDate, to: LocalDate): List<Workout> {
+        val z = zones()
+        return off { store.workouts(z, owner.profile(), z.bounds(from).first, z.bounds(to).second).sortedByDescending { it.start } }
+    }
+
     override suspend fun journal(from: LocalDate, to: LocalDate): List<JournalEntry> = over(from, to) { s ->
         owner.journal(s.zones.bounds(from).first, s.zones.bounds(to).second)
     }

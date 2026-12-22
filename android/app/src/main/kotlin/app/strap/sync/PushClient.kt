@@ -12,10 +12,11 @@ import java.net.URL
  * Sends the phone's outbox to the server (`POST /v1/ingest`).
  *
  * Order matters for the science: raw samples first, oldest first, in pages; then sleep,
- * workouts and counter readings in one final request — so every night is derived once its
- * samples are already on the server, and the days those nights touch are re-derived with it.
- * A row is marked sent only after a 200, so an interrupted push resumes where it stopped.
- * Called by [SyncRunner] under its lock, so nothing writes the outbox concurrently.
+ * workouts and counter readings, in as many requests as the server's caps ask for — so every
+ * night is derived once its samples are already on the server, and the days those nights touch
+ * are re-derived with it. A row is marked sent only after a 200, so an interrupted push resumes
+ * where it stopped. [SyncRunner] runs one upload at a time, but a sync can store new rows while
+ * one is on: only what a request carried is marked sent.
  */
 class PushClient(private val store: LocalStore, private val zones: ZoneLog, private val log: (String) -> Unit) {
     data class Outcome(val samples: Int, val records: Int, val failure: String?)
@@ -27,26 +28,32 @@ class PushClient(private val store: LocalStore, private val zones: ZoneLog, priv
         if (changes.length() > 0) {
             onProgress("uploading timezone changes")
             post(link, JSONObject().put("zones", changes))?.let { return Outcome(0, 0, it) }
-            zones.markPushed()
+            zones.markPushed(changes)
         }
         var sent = 0
         while (true) {
             val page = store.unpushedSamples(PAGE)
             if (page.isEmpty()) break
             onProgress("uploading samples: $sent sent")
-            val failure = post(link, JSONObject().put("samples", JSONArray(page.map { it.second })))
+            val failure = post(link, JSONObject().put("samples", JSONArray(page.map { it.toJson() })))
             if (failure != null) return Outcome(sent, 0, failure)
-            store.markSamplesPushed(page.map { it.first })
+            store.markSamplesPushed(page)
             sent += page.size
         }
-        val records = store.unpushedRecords()
-        val count = listOf("sleep", "workouts", "daily_totals").sumOf { records.getJSONArray(it).length() }
-        if (count > 0) {
-            onProgress("uploading sleep, workouts and step counter")
-            post(link, records)?.let { return Outcome(sent, 0, it) }
-            store.markRecordsPushed()
+        store.settleRecords(sent = false) // what an upload cut short by the app's end left on its way
+        var records = 0
+        while (true) {
+            val page = store.takeUnpushedRecords() ?: break
+            val count = listOf("sleep", "workouts", "daily_totals").sumOf { page.getJSONArray(it).length() }
+            // None when the page held only sessions without stages, which the server has no use for.
+            if (count > 0) {
+                onProgress("uploading sleep, workouts and step counter")
+                post(link, page)?.let { store.settleRecords(sent = false); return Outcome(sent, records, it) }
+            }
+            store.settleRecords(sent = true)
+            records += count
         }
-        return Outcome(sent, count, null)
+        return Outcome(sent, records, null)
     }
 
     /** Null on success; otherwise a secret-free sentence. */

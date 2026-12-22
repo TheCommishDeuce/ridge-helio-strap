@@ -176,7 +176,8 @@ private fun AppShell(app: StrapApp, requestedTab: MutableState<Tab?>, requestedW
     SyncOnOpen(app)
     LiveSteps(app, shell)
     val live by app.syncRunner.live.collectAsState()
-    val today by rememberToday(api, shell.day, sync, version + shell.journalEdits)
+    val today by rememberToday(api, shell.day, sync, version + shell.journalEdits,
+        needed = shell.tab == Tab.TODAY || top == Pushed.Timeline || top == Pushed.Recovery)
 
     when (top) {
         Pushed.ChangeStrap -> return FullScreen { StrapStep(app, onCancel = shell::pop) { shell.pop() } }

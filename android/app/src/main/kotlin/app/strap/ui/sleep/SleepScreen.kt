@@ -91,7 +91,7 @@ import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-private class SleepData(val sleep: SleepCard, val history: Map<LocalDate, Double>, val night: Map<String, List<Point>>)
+private class SleepData(val day: LocalDate, val sleep: SleepCard, val history: Map<LocalDate, Double>, val night: Map<String, List<Point>>)
 
 /** What the night chart can show: series name, label, unit and how to print it. */
 private val NIGHT = listOf(
@@ -130,27 +130,31 @@ fun SleepScreen(api: Reader, day: LocalDate, onSelectDay: (LocalDate) -> Unit, r
     val today = LocalDate.now()
     val stripEnd = if (day >= today.minusDays(6)) today else day
     LaunchedEffect(refreshKey, day) {
+        error = null
         try {
             val sleep = api.summary(day).sleep
             val history = api.daily("sleep_health_score_4dim", day.minusDays(29), day)
                 .mapNotNull { r -> r.flags["tst_min"]?.jsonPrimitive?.doubleOrNull?.let { r.day to it } }.toMap()
             scores = api.rings(stripEnd.minusDays(6), stripEnd).associate { it.date to it.sleepScore }
-            data = SleepData(sleep, history, nightSeries(api, sleep.main, day))
-            error = null
+            data = SleepData(day, sleep, history, nightSeries(api, sleep.main, day))
         } catch (e: ApiException) {
             error = e.message
         }
     }
-    val d = data ?: return Loading(error)
     val c = LocalMetricColors.current
     val r = LocalRidgeColors.current
+    val background = Brush.verticalGradient(listOf(r.bg, r.surface2, r.bg))
+    // Another day's night is never shown as this one's; the strip stays, so a further day can be picked meanwhile.
+    val d = data?.takeIf { it.day == day } ?: return Column(Modifier.fillMaxSize().background(background).padding(horizontal = 16.dp)) {
+        NightStrip(stripEnd, day, scores, onSelectDay)
+        Loading(error)
+    }
     val s = d.sleep
     val main = s.main
     val naps = s.nights.filter { !it.isMain }
     val health = s.health.shown
     val need = s.needMin
     val tst = health?.tstMin
-    val background = Brush.verticalGradient(listOf(r.bg, r.surface2, r.bg))
     LazyColumn(Modifier.fillMaxSize().background(background), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { NightStrip(stripEnd, day, scores, onSelectDay) }

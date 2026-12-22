@@ -95,8 +95,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
+/** [summary] is one day's; the rest reaches from [from] to today. */
 private class FitnessData(val summary: DaySummary, val daily: Map<String, Map<LocalDate, Double>>, val workouts: List<Workout>, val statuses: Map<LocalDate, DayStatus>,
-    val gym: List<GymSession>)
+    val gym: List<GymSession>, val from: LocalDate)
 
 /** A chart the Fitness tab can pin: a daily metric, how it is drawn and printed. */
 /** [higherBetter]: which way the metric's trend is good (null: neither, as load). */
@@ -201,13 +202,19 @@ fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, 
                 api.workouts(first, today),
                 api.statuses(stripEnd.minusDays(6), stripEnd),
                 api.gymSessions(first, today),
+                first,
             )
             error = null
         } catch (e: ApiException) {
             error = e.message
         }
     }
-    val d = data ?: return Loading(error)
+    // Loaded for another day, it still serves the days its workouts reach: only that day's summary waits.
+    val d = data?.takeIf { it.summary.date == day || day >= it.from } ?: return Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+        WeekStrip(stripEnd, day, emptySet(), emptyMap()) { onDay(it) }
+        Loading(error)
+    }
+    val summary = d.summary.takeIf { it.date == day }
     val c = LocalMetricColors.current
     val r = LocalRidgeColors.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -243,7 +250,7 @@ fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, 
         }
         item { SectionTitle("Training load") }
         item {
-            val pai = d.summary.pai.shown
+            val pai = summary?.pai?.shown
             val showPai = app.strap.ui.settings.LocalShown.current.metric(app.strap.ui.settings.Metric.PAI)
             TileGrid(listOfNotNull<@Composable (Modifier) -> Unit>(
                 { m ->
@@ -277,7 +284,7 @@ fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, 
                     val last30 = (29 downTo 0).map { series[day.minusDays(it.toLong())] }
                     val now = series[day]
                     // A withheld estimate says why on the tile, not only a dash (D54).
-                    val why = if (now == null) withheldOn(k, d.summary)?.let { Note(shortReason(it), muted) } else null
+                    val why = if (now == null) summary?.let { withheldOn(k, it) }?.let { Note(shortReason(it), muted) } else null
                     Tile(chart.label, now?.let(chart.format) ?: "—", m, chart.unit, why ?: trendNote(last30.filterNotNull(), chart.higherBetter), onClick = { open = k }) {
                         if (chart.bars) MiniBars(last30, chart.tone(c)) else Sparkline(last30.filterNotNull(), chart.tone(c))
                     }
@@ -330,7 +337,7 @@ fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, 
         val chart = CHARTS.getValue(k)
         val series = d.daily.getValue(chart.metric)
         DailyChartSheet(chart.label, chart.unit, series, day, chart.tone(c), chart.format,
-            note = if (series[day] == null) withheldOn(k, d.summary)?.message else null) { open = null }
+            note = if (series[day] == null) summary?.let { withheldOn(k, it) }?.message else null) { open = null }
     }
 }
 

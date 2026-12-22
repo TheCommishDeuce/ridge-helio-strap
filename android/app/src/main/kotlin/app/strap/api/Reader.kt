@@ -34,6 +34,12 @@ interface Reader {
     /** The workouts that started from [from] through [to], newest first. */
     suspend fun workouts(from: LocalDate, to: LocalDate): List<Workout>
 
+    /**
+     * [workouts] as they are stored, without the heart rate worked out for the ones the strap gave
+     * none: what a long range should ask for, since it reads none of its raw samples.
+     */
+    suspend fun workoutList(from: LocalDate, to: LocalDate): List<Workout>
+
     /** The journal from [from] through [to], newest first. */
     suspend fun journal(from: LocalDate, to: LocalDate): List<JournalEntry>
 

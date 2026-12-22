@@ -32,11 +32,16 @@ class ZoneLog(context: Context) {
     @Synchronized
     fun unpushed(): JSONArray = JSONArray(entries().filter { !it.pushed }.map { JSONObject().put("since", it.since).put("timezone", it.zone) })
 
-    @Synchronized
     /** Every change this phone recorded, oldest first. */
+    @Synchronized
     fun all(): List<Pair<java.time.Instant, String>> = entries().map { java.time.Instant.ofEpochMilli(it.since) to it.zone }
 
-    fun markPushed() = save(entries().map { it.copy(pushed = true) }.toMutableList())
+    /** Marks [sent] (from [unpushed]) as on the server; a change recorded since still waits. */
+    @Synchronized
+    fun markPushed(sent: JSONArray) {
+        val since = List(sent.length()) { sent.getJSONObject(it).getLong("since") }.toSet()
+        save(entries().map { if (it.since in since) it.copy(pushed = true) else it })
+    }
 
     private data class Entry(val since: Long, val zone: String, val pushed: Boolean)
 

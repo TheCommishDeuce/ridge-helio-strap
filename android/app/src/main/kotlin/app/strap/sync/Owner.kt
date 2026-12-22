@@ -91,10 +91,10 @@ class Owner(private val store: LocalStore, private val server: () -> BackupServe
     fun profile(): Profile? = store.metaValue(PROFILE)?.let { JSONObject().put("profile", JSONObject(it)).copyProfile() }
 
     fun setProfile(p: Profile) {
-        store.setMetaValue(PROFILE, JSONObject()
+        val stored = JSONObject()
             .put("height_cm", p.heightCm?.real() ?: JSONObject.NULL).put("sex", p.sex ?: JSONObject.NULL)
-            .put("dob", p.dob?.toString() ?: JSONObject.NULL).put("srpa", p.srpa ?: JSONObject.NULL).toString())
-        store.setMetaValue(PROFILE_PUSHED, "0")
+            .put("dob", p.dob?.toString() ?: JSONObject.NULL).put("srpa", p.srpa ?: JSONObject.NULL).toString()
+        store.batch { store.setMetaValue(PROFILE, stored); store.setMetaValue(PROFILE_PUSHED, "0") }
     }
 
     // ── the journal ────────────────────────────────────────────────────────
@@ -236,16 +236,32 @@ class Owner(private val store: LocalStore, private val server: () -> BackupServe
 
     // ── the outbox ─────────────────────────────────────────────────────────
 
-    /** Sends the profile and journal changes to the server. Null on success or without a server, else the failure. */
+    /**
+     * Sends the profile, journal and session changes to the server. Null on success or without a
+     * server, else the failure. The owner can change any of them while they upload, so each is
+     * marked sent only as it was sent. A change the server refuses ([REFUSED]) waits without
+     * holding up the ones after it; anything else (out of reach, a bad token) ends the push.
+     */
     suspend fun push(): String? {
         if (!seeded) return null
         val api = server() ?: return null
-        try {
-            if (store.metaValue(PROFILE_PUSHED) == "0") {
-                store.metaValue(PROFILE)?.let { api.putProfile(JSONObject(it)) }
-                store.setMetaValue(PROFILE_PUSHED, "1")
+        var refused: String? = null
+        suspend fun send(change: suspend () -> Unit) {
+            try {
+                change()
+            } catch (e: ApiException) {
+                if (e.status !in REFUSED) throw e
+                log("the server refused a change: ${e.message}")
+                refused = refused ?: e.message
             }
-            for (row in store.journalRows("pushed = 0")) {
+        }
+        try {
+            if (store.metaValue(PROFILE_PUSHED) == "0") send {
+                val sent = store.metaValue(PROFILE)
+                sent?.let { api.putProfile(JSONObject(it)) }
+                store.batch { if (store.metaValue(PROFILE) == sent) store.setMetaValue(PROFILE_PUSHED, "1") }
+            }
+            for (row in store.journalRows("pushed = 0")) send {
                 if (row.deleted) {
                     row.serverId?.let { api.deleteJournal(it) }
                     store.removeJournal(row.id)
@@ -254,10 +270,14 @@ class Owner(private val store: LocalStore, private val server: () -> BackupServe
                         .put("ts", row.ts.atOffset(java.time.ZoneOffset.UTC).toString())
                     row.name?.let { body.put("name", it) }
                     val id = api.addJournal(body).getString("id")
-                    store.putJournal(row.copy(serverId = id, pushed = true))
+                    store.batch {
+                        val now = store.journalRows("id = ?", row.id).firstOrNull()
+                        // Deleted meanwhile: the server has it now, so the deletion goes there next.
+                        store.putJournal(if (now == null) row.copy(serverId = id, deleted = true) else now.copy(serverId = id, pushed = now == row))
+                    }
                 }
             }
-            for (row in store.sessionRows("pushed = 0")) {
+            for (row in store.sessionRows("pushed = 0")) send {
                 if (row.deleted) {
                     row.serverId?.let { api.deleteSession(it) }
                     store.removeSession(row.overlay.id)
@@ -267,13 +287,16 @@ class Owner(private val store: LocalStore, private val server: () -> BackupServe
                     val body = JSONObject().put("action", o.action.name.lowercase()).put("start", iso(o.start)).put("end", iso(o.end))
                         .put("sport", o.sport).put("target", o.target?.let(::iso) ?: JSONObject.NULL)
                     val id = api.addSession(body).getString("id")
-                    store.putSession(row.copy(serverId = id, pushed = true))
+                    store.batch {
+                        val now = store.sessionRows("id = ?", o.id).firstOrNull()
+                        store.putSession(if (now == null) row.copy(serverId = id, deleted = true) else now.copy(serverId = id, pushed = now == row))
+                    }
                 }
             }
         } catch (e: ApiException) {
             return e.message ?: "upload failed"
         }
-        return null
+        return refused
     }
 
     /** How many profile, journal and session changes wait for the server. */
@@ -289,6 +312,9 @@ class Owner(private val store: LocalStore, private val server: () -> BackupServe
         private const val BASE_ZONE = "owner_base_zone"
         private const val ZONES = "owner_zone_changes"
         private const val SEED_DAYS = 400L
+
+        /** Answers about the one change sent, which the same change would get again. */
+        private val REFUSED = setOf(400, 409, 413, 422)
         val UNITS = mapOf("caffeine" to "mg", "alcohol" to "drinks", "weight" to "kg", "status" to "day")
     }
 }
