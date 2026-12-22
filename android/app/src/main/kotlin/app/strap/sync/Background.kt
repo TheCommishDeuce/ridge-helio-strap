@@ -1,8 +1,6 @@
 package app.strap.sync
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -130,13 +128,7 @@ abstract class BackgroundWorker(context: Context, params: WorkerParameters) : Co
 class CollectWorker(context: Context, params: WorkerParameters) : BackgroundWorker(context, params) {
     override val job = "Collection"
 
-    override suspend fun work(): SyncState.Finished? {
-        if (app.vault.load() == null) return SyncState.Finished("No strap paired yet.")
-        if (applicationContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            return SyncState.Finished("Nearby devices permission is off, so the strap can't be reached.")
-        }
-        return app.syncRunner.collect()
-    }
+    override suspend fun work(): SyncState.Finished? = app.syncRunner.collect()
 }
 
 /** The nightly backup: on whenever a server is set, whatever the background-sync switch says. */

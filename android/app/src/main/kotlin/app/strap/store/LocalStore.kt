@@ -2,6 +2,7 @@ package app.strap.store
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import app.strap.integrations.GymSession
@@ -261,22 +262,26 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
         )
     }
 
-    /** Stores one sync's yield in one transaction, with its diagnostics. */
+    /**
+     * Stores one sync's yield in one transaction, with its diagnostics. The strap sends its newest
+     * nights and workouts again with every sync: a row that already says the same stays as it is,
+     * so it is neither worked out nor uploaded again.
+     */
     fun save(result: SyncResult, batteryPercent: Int?) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             val sample = db.compileStatement(
                 "INSERT INTO samples(metric, ts, value) VALUES(?,?,?) " +
-                    "ON CONFLICT(metric, ts) DO UPDATE SET value = excluded.value, " +
-                    "pushed = CASE WHEN samples.value = excluded.value THEN samples.pushed ELSE 0 END",
+                    "ON CONFLICT(metric, ts) DO UPDATE SET value = excluded.value, pushed = 0 WHERE samples.value <> excluded.value",
             )
+            val changed = ArrayList<Instant>()
             for (s in result.samples) {
                 if (s.metric == Metric.SLEEP_SESSION) continue // a marker; the session itself is stored below
                 sample.bindString(1, s.metric.wireName)
                 sample.bindLong(2, s.at.toEpochMilli())
                 sample.bindDouble(3, s.value)
-                sample.executeInsert()
+                if (sample.executeUpdateDelete() > 0) changed += s.at
                 sample.clearBindings()
             }
             result.sleepSessions.forEach { s ->
@@ -288,23 +293,22 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
                     val start = v.getAsLong("start")
                     nights(db, "is_nap = ? AND start <> ? AND start < ?", v.getAsInteger("is_nap").toString(), start.toString(), end.toString())
                         .filter { (it.stagesEnd ?: return@filter false) > start }
-                        .forEach { db.delete("sleep_sessions", "start = ?", arrayOf(it.start.toString())) }
+                        .forEach {
+                            db.delete("sleep_sessions", "start = ?", arrayOf(it.start.toString()))
+                            changed += Instant.ofEpochMilli(it.start) // the day it began on counted it
+                        }
                 }
-                db.insertWithOnConflict("sleep_sessions", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+                if (put(db, "sleep_sessions", v)) changed += Instant.ofEpochMilli(v.getAsLong("start"))
             }
-            result.workouts.forEach { db.insertWithOnConflict("workouts", null, it.values(), SQLiteDatabase.CONFLICT_REPLACE) }
+            result.workouts.forEach { if (put(db, "workouts", it.values())) changed += it.start }
             result.dailyTotals?.let {
+                changed += it.readAt
                 db.insertWithOnConflict("daily_totals", null, ContentValues().apply {
                     put("read_at", it.readAt.toEpochMilli()); put("steps", it.steps)
                     put("distance_m", it.distanceM); put("calories", it.calories)
                 }, SQLiteDatabase.CONFLICT_REPLACE)
             }
-            markUnderived(db, listOfNotNull(
-                result.samples.minOfOrNull { it.at },
-                result.sleepSessions.minOfOrNull { it.stages.firstOrNull()?.start ?: it.sessionStart },
-                result.workouts.minOfOrNull { it.start },
-                result.dailyTotals?.readAt,
-            ).minOrNull())
+            markUnderived(db, changed.minOrNull())
             batteryPercent?.let { setMeta(db, BATTERY, "$it@${result.completedAt.toEpochMilli()}") }
             if (result.stressBackfillRan) setMeta(db, STRESS_BACKFILL, "1")
             result.fetchCursors.forEach { (code, at) -> advanceMeta(db, "$FETCH_CURSOR$code", at) }
@@ -317,6 +321,20 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+        }
+    }
+
+    /** Stores [row] in [table], keyed by its start. False when the stored one already says the same: that stays, its upload state too. */
+    private fun put(db: SQLiteDatabase, table: String, row: ContentValues): Boolean {
+        val names = row.keySet().toList()
+        val rest = names - "start"
+        return db.compileStatement(
+            "INSERT INTO $table(${names.joinToString()}) VALUES(${names.joinToString { "?" }}) " +
+                "ON CONFLICT(start) DO UPDATE SET ${rest.joinToString { "$it = excluded.$it" }} " +
+                "WHERE ${(rest - "pushed").joinToString(" OR ") { "$table.$it IS NOT excluded.$it" }}",
+        ).use { s ->
+            names.forEachIndexed { i, name -> DatabaseUtils.bindObjectToProgram(s, i + 1, row.get(name)) }
+            s.executeUpdateDelete() > 0
         }
     }
 
@@ -789,6 +807,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
         put("rem_min", remMin); put("light_min", lightMin); put("deep_min", deepMin); put("wake_min", wakeMin)
         put("stages", JSONArray(stages.map { JSONArray(listOf(it.start.toEpochMilli(), it.end.toEpochMilli(), it.stage.code)) }).toString())
         put("pushed", 0)
+        putNull("end_ts"); put("source", "strap_ble") // over a restored row, which has its own
     }
 
     private fun strap.protocol.model.Workout.values() = ContentValues().apply {

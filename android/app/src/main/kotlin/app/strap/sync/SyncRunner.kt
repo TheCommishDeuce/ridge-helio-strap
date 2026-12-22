@@ -66,6 +66,10 @@ sealed interface SyncState {
     data class Finished(val failure: String?, val background: Boolean = false) : SyncState
 }
 
+/** Whether the Nearby devices permission is on: without it Android refuses every Bluetooth connection, and [SyncService]. */
+internal fun mayReachStrap(context: Context): Boolean =
+    context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
 /** A strap job's result: [value] on success, else null and a secret-free [failure] sentence. */
 data class StrapJob<T>(val value: T?, val failure: String?)
 
@@ -244,6 +248,11 @@ class SyncRunner(private val context: Context, private val store: LocalStore, pr
         }
     }
 
+    /** [run] without [SyncService] around it, for when Android would not let that start; the screens follow [state] as ever. */
+    fun runBare() {
+        liveScope.launch { run() }
+    }
+
     /** Brings the phone's own numbers up to date (D34 S3) from what the sync stored; never fails a sync. */
     private suspend fun derive() {
         app().science.catchUp()?.let { log("science: $it") }
@@ -355,6 +364,9 @@ class SyncRunner(private val context: Context, private val store: LocalStore, pr
         } catch (e: kotlinx.coroutines.CancellationException) {
             _state.value = SyncState.Finished("The backup was interrupted; the next one continues from there.", background = true)
             throw e
+        } catch (e: RuntimeException) {
+            log("backup failed: $e")
+            return SyncState.Finished("The backup failed: ${e.message ?: e::class.simpleName}", background = true).also { _state.value = it }
         }
     }
 
@@ -367,6 +379,7 @@ class SyncRunner(private val context: Context, private val store: LocalStore, pr
     /** When everything last reached the server, or null if it never did (or no server is set). */
     fun lastBackup(): Instant? = store.metaValue(BACKUP_AT)?.toLong()?.let(Instant::ofEpochMilli)
 
+    /** Runs [work] with the strap to itself and says how it ended; null only when the strap stayed busy. */
     private suspend fun exclusive(background: Boolean = false, work: suspend () -> List<String>): SyncState.Finished? {
         val locked = if (background) withTimeoutOrNull(BACKGROUND_WAIT) { lock.lock() } != null else lock.tryLock()
         if (!locked) return null
@@ -380,8 +393,7 @@ class SyncRunner(private val context: Context, private val store: LocalStore, pr
             throw e
         } catch (e: RuntimeException) {
             log("sync failed: $e")
-            _state.value = SyncState.Finished("The sync failed: ${e.message ?: e::class.simpleName}", background)
-            return null
+            return SyncState.Finished("The sync failed: ${e.message ?: e::class.simpleName}", background).also { _state.value = it }
         } finally {
             lock.unlock()
         }
@@ -493,6 +505,8 @@ class SyncRunner(private val context: Context, private val store: LocalStore, pr
     /** Runs [block] on an authenticated session: its value, or null and the failure sentence. */
     private suspend fun <T> onStrap(block: suspend (StrapSession, AndroidStrapLink) -> T): Pair<T?, String?> {
         val pairing = vault.load() ?: return null to "No strap paired yet."
+        // The owner can take it back at any time; Android then answers a connect with a SecurityException.
+        if (!mayReachStrap(context)) return null to NOT_ALLOWED.also(::log)
         val link = try {
             AndroidStrapLink.connect(context, pairing.mac, ::log)
         } catch (e: IOException) {
@@ -548,6 +562,7 @@ class SyncRunner(private val context: Context, private val store: LocalStore, pr
         const val BATTERY = 0x0029
         const val DAILY_TOTALS = 0x0016
         const val BACKUP_AT = "backup_at"
+        const val NOT_ALLOWED = "Nearby devices permission is off, so the strap can't be reached (App info → Permissions → Nearby devices)."
         val LIVE_RETRY = 15.seconds
         /** A strap clock this far off the phone's is set again; the Zepp app sets it on every connection. */
         val CLOCK_DRIFT: java.time.Duration = java.time.Duration.ofSeconds(20)

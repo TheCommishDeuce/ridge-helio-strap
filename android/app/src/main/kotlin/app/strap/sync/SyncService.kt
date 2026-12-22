@@ -54,7 +54,10 @@ class SyncService : LifecycleService() {
         private const val NOTIFICATION_ID = 1
 
         fun start(context: Context) {
-            context.startForegroundService(Intent(context, SyncService::class.java))
+            // Without the Nearby devices permission Android ends an app that starts this service.
+            // The sync runs without it then, and says what is missing.
+            if (mayReachStrap(context)) context.startForegroundService(Intent(context, SyncService::class.java))
+            else (context.applicationContext as StrapApp).syncRunner.runBare()
         }
     }
 }

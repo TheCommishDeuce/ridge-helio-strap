@@ -70,6 +70,55 @@ class LocalStoreTest : PhoneTest() {
         assertNull(nap.score)
     }
 
+    private val bed = at("2026-09-01", "23:00")
+    private val wake = at("2026-09-02", "07:00")
+    private val run = Workout(at("2026-09-02", "18:00"), 1, 1800, 300, 140, 160, 110)
+
+    /** A store that worked out and uploaded a night, a workout and a sample. */
+    private fun settled(): LocalStore = Phone().store.apply {
+        save(sync(at("2026-09-02", "19:00"), listOf(Sample(run.start, Metric.HR, 140.0)), listOf(night(bed, wake)), listOf(run)), null)
+        clearUnderived(underivedFrom()!!)
+        markSamplesPushed(unpushedSamples(10))
+        takeUnpushedRecords()
+        settleRecords(sent = true)
+        assertTrue(unpushedCounts().values.all { it == 0 })
+    }
+
+    @Test
+    fun `what the strap sends again is neither worked out nor uploaded again`() {
+        val store = settled()
+        val later = at("2026-09-04", "09:00")
+        store.save(sync(later, listOf(Sample(run.start, Metric.HR, 140.0)), listOf(night(bed, wake)), listOf(run)), null)
+        assertNull(store.underivedFrom())
+        assertEquals(0, store.unpushedCounts().values.sum())
+
+        store.save(sync(later, listOf(Sample(later, Metric.HR, 61.0)), listOf(night(bed, wake)), listOf(run)), null)
+        assertEquals(later, store.underivedFrom(), "only the new reading's day")
+        assertEquals(mapOf("samples" to 1, "sleep_sessions" to 0, "workouts" to 0, "daily_totals" to 0), store.unpushedCounts())
+    }
+
+    @Test
+    fun `a night, a workout or a reading that changed counts from where it starts, and goes up again`() {
+        val later = at("2026-09-04", "09:00")
+        fun after(sync: strap.protocol.sync.SyncResult) = settled().run { save(sync, null); underivedFrom() to unpushedCounts().filterValues { it > 0 } }
+        assertEquals(run.start to mapOf("workouts" to 1), after(sync(later, workouts = listOf(run.copy(calories = 310)))))
+        assertEquals(run.start to mapOf("samples" to 1), after(sync(later, listOf(Sample(run.start, Metric.HR, 141.0)))))
+        assertEquals(bed to mapOf("sleep_sessions" to 1), after(sync(later, sleep = listOf(night(bed, wake.plusSeconds(600))))))
+        // It begins after midnight now: the day the earlier version began on is worked out again too.
+        assertEquals(bed to mapOf("sleep_sessions" to 1), after(sync(later, sleep = listOf(night(at("2026-09-02", "00:05"), wake)))))
+    }
+
+    @Test
+    fun `the strap's own night takes the place of a restored one that starts with it`() {
+        val store = Phone().store
+        store.restoreSleep(JSONObject().put("start_ts", bed.toEpochMilli()).put("end_ts", wake.plusSeconds(3600).toEpochMilli())
+            .put("kind", "main").put("source", "zepp_cloud").put("stages", JSONArray()).put("score", JSONObject.NULL))
+        store.save(sync(wake, sleep = listOf(night(bed, wake))), null)
+        val held = store.scienceData(zones, null, emptyList()).sleepSessions(bed, wake.plusSeconds(86_400)).single()
+        assertEquals(Triple(wake, "strap_ble", 80), Triple(held.end, held.source, held.score))
+        assertEquals(1, store.unpushedCounts()["sleep_sessions"])
+    }
+
     @Test
     fun `a rewritten night replaces the version it overlaps`() {
         val store = Phone().store

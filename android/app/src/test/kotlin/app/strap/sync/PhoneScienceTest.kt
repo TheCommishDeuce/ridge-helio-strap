@@ -66,6 +66,25 @@ class PhoneScienceTest : PhoneTest() {
     }
 
     @Test
+    fun `a sync that brings only known workouts again works out no earlier day`() = runTest {
+        val phone = Phone(null)
+        val run = strap.protocol.model.Workout(at("2026-09-02", "18:00"), 1, 1800, 300, 140, 160, 110)
+        phone.synced("2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04")
+        phone.store.save(sync(at("2026-09-04", "22:05"), workouts = listOf(run)), 70)
+        assertNull(phone.science.catchUp())
+        val told = mutableListOf<LocalDate?>()
+        phone.science.onDerived = { told += it }
+        phone.mark("2026-09-02", "2026-09-03", "2026-09-04")
+
+        phone.store.save(sync(at("2026-09-04", "23:00"), samples = listOf(strap.protocol.model.Sample(at("2026-09-04", "22:30"), strap.protocol.model.Metric.HR, 61.0)),
+            workouts = listOf(run)), 70)
+        assertNull(phone.science.catchUp())
+        assertEquals(listOf<LocalDate?>(day("2026-09-04")), told, "Health Connect is told how far back to write")
+        assertTrue(phone.marked("2026-09-02") && phone.marked("2026-09-03"))
+        assertTrue(!phone.marked("2026-09-04"))
+    }
+
+    @Test
     fun `an update works out the days from the earliest one touched`() = runTest {
         val phone = Phone(null)
         phone.synced("2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04")
@@ -123,7 +142,7 @@ class PhoneScienceTest : PhoneTest() {
         assertNull(phone.science.catchUp())
         assertTrue(phone.marked("2026-09-01") && phone.marked("2026-09-03"), "nothing new: nothing derived")
 
-        phone.store.save(sync(at("2026-09-04", "09:00"), samples = dayOfSamples("2026-09-03").takeLast(10)), 70)
+        phone.store.save(sync(at("2026-09-04", "09:00"), samples = dayOfSamples("2026-09-03").takeLast(10).map { it.copy(value = it.value + 1) }), 70)
         assertEquals(at("2026-09-03", "23:10"), phone.store.underivedFrom())
         assertNull(phone.science.catchUp())
         assertTrue(phone.marked("2026-09-02") && !phone.marked("2026-09-03"))

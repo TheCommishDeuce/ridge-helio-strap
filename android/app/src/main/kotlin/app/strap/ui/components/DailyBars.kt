@@ -23,6 +23,7 @@ import java.time.format.DateTimeFormatter
 
 /**
  * One bar per day over [first, last]; days with no value draw nothing (a gap, never zero).
+ * The highest of these days sets the scale: [values] may hold more days than are drawn.
  * [target] draws a dashed reference line (e.g. sleep need); [dim] fades bars that miss it.
  * [highlightLast] draws the latest day at full strength and the rest at half. [format]
  * renders the scrub readout, or [onScrub] receives the day instead.
@@ -52,7 +53,7 @@ fun DailyBars(
         if (onScrub == null) ValueLabels(label, null, null)
         Spacer(
             Modifier.fillMaxWidth().height(height).scrub { f -> scrub = f; onScrub?.invoke(f?.let(::dayAt)) }.drawWithCache {
-                val max = maxOf(values.values.maxOrNull() ?: 1.0, target ?: 0.0) * 1.08
+                val max = barsTop(values, days, target)
                 val slot = size.width / days.size
                 val w = minOf(slot * 0.78f, 28.dp.toPx())
                 val effect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
@@ -84,3 +85,7 @@ fun DailyBars(
         }
     }
 }
+
+/** The value at the chart's top: a little over the highest of [days], or over [target] when that is higher. Never zero, which a week of zeros would give. */
+internal fun barsTop(values: Map<LocalDate, Double>, days: List<LocalDate>, target: Double?): Double =
+    maxOf(days.mapNotNull(values::get).maxOrNull() ?: 0.0, target ?: 0.0).takeIf { it > 0 }?.times(1.08) ?: 1.0

@@ -43,7 +43,7 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
 
     /** The permissions the owner has not granted; empty when Ridge may write everything it writes. */
     suspend fun missingPermissions(): Set<String> =
-        if (availability() != Availability.READY) permissions else permissions - client().permissionController.getGrantedPermissions()
+        connect()?.let { permissions - it.permissionController.getGrantedPermissions() } ?: permissions
 
     /** Turns the export on: the last [BACKFILL_DAYS] days go first, then every day as it changes. */
     fun enable(today: LocalDate = LocalDate.now()) {
@@ -55,22 +55,41 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
     /** Stops writing. What is in Health Connect stays; [erase] removes it. */
     fun disable() {
         store.setMetaValue(ENABLED, "")
-        store.setMetaValue(PENDING, "")
+        synchronized(owing) {
+            store.setMetaValue(PENDING, "")
+            store.setMetaValue(WRITING, "")
+        }
     }
+
+    /** Guards the two days owed: a derive tells of a change while an export runs. */
+    private val owing = Any()
 
     /** Days from [from] on changed (null: only today moved on) and are owed to Health Connect. */
     fun touched(from: LocalDate?) {
         if (!enabled) return
         val day = (from ?: LocalDate.now()).toEpochDay()
-        val held = store.metaValue(PENDING)?.toLongOrNull()
-        if (held == null || day < held) store.setMetaValue(PENDING, day.toString())
+        synchronized(owing) {
+            val held = store.metaValue(PENDING)?.toLongOrNull()
+            if (held == null || day < held) store.setMetaValue(PENDING, day.toString())
+        }
+    }
+
+    /**
+     * The first day owed, now in hand: a change from here on is owed anew, however far this export
+     * has come. An export that failed, or that the app did not live to finish, left its day in hand.
+     */
+    private fun takeOwed(): LocalDate? = synchronized(owing) {
+        val first = listOfNotNull(store.metaValue(PENDING)?.toLongOrNull(), store.metaValue(WRITING)?.toLongOrNull()).minOrNull() ?: return null
+        store.setMetaValue(WRITING, first.toString())
+        store.setMetaValue(PENDING, "")
+        LocalDate.ofEpochDay(first)
     }
 
     /** Writes every owed day through today. Returns the failure, or null; never throws. */
     suspend fun export(now: Instant = Instant.now()): String? = lock.withLock {
         if (!enabled) return null
         try {
-            if (availability() != Availability.READY) return fail("Health Connect is not available on this phone.")
+            val client = connect() ?: return fail("Health Connect is not available on this phone.")
             val zones = owner.zones() ?: return null
             val today = zones.dateOf(now)
             // Written the D53 way once, over the whole history the phone holds (the owner, 2026-12-02);
@@ -78,10 +97,10 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
             val rewrite = store.metaValue(FORMAT) != FORMAT_VERSION
             val reach = if (rewrite) science.era(zones)?.let { maxOf(it, today.minusDays(REWRITE_DAYS)) } ?: today.minusDays(BACKFILL_DAYS)
                 else today.minusDays(BACKFILL_DAYS)
-            val first = if (rewrite) reach else maxOf(store.metaValue(PENDING)?.toLongOrNull()?.let(LocalDate::ofEpochDay) ?: today, reach)
-            val client = client()
             val missing = permissions - client.permissionController.getGrantedPermissions()
             if (missing.isNotEmpty()) return fail("Health Connect no longer lets Ridge write. Open this page and allow it again.", NEEDS_PERMISSION)
+            val owed = takeOwed() // the rewrite covers it too
+            val first = if (rewrite) reach else maxOf(owed ?: today, reach)
             val s = science.over(first.minusDays(1), today)
             var written = 0
             var day = first
@@ -109,7 +128,7 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
                 written += records.size
                 day = day.plusDays(1)
             }
-            store.setMetaValue(PENDING, "")
+            store.setMetaValue(WRITING, "")
             if (rewrite) store.setMetaValue(FORMAT, FORMAT_VERSION)
             store.setMetaValue(STATUS, "ok@${now.toEpochMilli()}@$written")
             Log.i("strap", "health connect: $written records for $first..$today")
@@ -126,8 +145,7 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
     suspend fun erase(): String? = lock.withLock {
         try {
             disable()
-            if (availability() != Availability.READY) return null
-            val client = client()
+            val client = connect() ?: return null
             val all = androidx.health.connect.client.time.TimeRangeFilter.between(Instant.EPOCH, Instant.now().plusSeconds(86_400))
             HealthExport.TYPES.forEach { type: kotlin.reflect.KClass<out Record> -> client.deleteRecords(type, all) }
             store.setMetaValue(STATUS, "")
@@ -150,7 +168,8 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
 
     data class Status(val at: Instant?, val failure: String?, val records: Int, val needsPermission: Boolean)
 
-    private fun client() = HealthConnectClient.getOrCreate(context)
+    /** Health Connect, or null when this phone has none ready; the tests put their own here. */
+    internal var connect: () -> HealthConnectClient? = { if (availability() == Availability.READY) HealthConnectClient.getOrCreate(context) else null }
 
     private val byName: Map<String, KClass<out Record>> = HealthExport.TYPES.associateBy { it.simpleName!! }
 
@@ -185,6 +204,7 @@ class HealthConnect(private val context: Context, private val store: LocalStore,
         const val REWRITE_DAYS = 3650L
         private const val ENABLED = "hc_enabled"
         private const val PENDING = "hc_pending_from" // epoch day
+        private const val WRITING = "hc_writing_from" // epoch day: what an export took from PENDING and has not finished
         private const val STATUS = "hc_status" // "ok@ms@records", "failed@ms@message", "permission@ms@message"
         private const val SESSIONS = "hc_sessions" // before D53: + "$epochDay" → "sleep ids|workout ids"
         private const val WRITTEN = "hc_written" // + "$epochDay" → "StepsRecord=id,id;SleepSessionRecord=id;…"

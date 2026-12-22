@@ -148,13 +148,13 @@ private fun RestoreStep(app: StrapApp, onDone: () -> Unit) {
 private fun Welcome(onStart: () -> Unit) {
     val links = LocalUriHandler.current
     val scheme = MaterialTheme.colorScheme
-    Frame(null, Icons.Rounded.Watch, "Ridge", "Your Helio Strap's data, read straight from the strap and kept on your own server.",
+    Frame(null, Icons.Rounded.Watch, "Ridge", "Your Helio Strap's data, read straight from the strap and kept on this phone.",
         buttons = { Primary("Start", onClick = onStart) }) {
-        Text("You need two things:", style = RidgeType.cardTitle)
+        Text("You need your strap's key. A server is optional.", style = RidgeType.cardTitle)
         Grouped(
             listOf(
                 Triple(Icons.Rounded.Key, "Your strap's auth key", "The Zepp app made it when it paired the strap; a small script on your computer reads it once.") to KEY_DOCS,
-                Triple(Icons.Rounded.Dns, "A Ridge server with HTTPS", "About ten minutes with Docker.") to SERVER_DOCS,
+                Triple(Icons.Rounded.Dns, "A Ridge server, for a backup", "Optional: you can add one later. About ten minutes with Docker, over HTTPS.") to SERVER_DOCS,
             ),
         ) { (item, link), shape ->
             ListRow(shape, item.second, item.third, onClick = { links.openUri(link) },
@@ -308,7 +308,8 @@ private fun FirstSync(app: StrapApp, onDone: () -> Unit) {
     val state by app.syncRunner.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { if (state !is SyncState.Running && state !is SyncState.Connecting) SyncService.start(app) }
     val finished = state as? SyncState.Finished
-    Frame(3, Icons.Rounded.Sync, "First sync", "Reads up to 30 days from the strap and uploads them. It can take a few minutes: keep the strap near the phone.",
+    val backup = remember { app.vault.loadServer() != null }
+    Frame(3, Icons.Rounded.Sync, "First sync", "Reads up to 30 days from the strap. It can take a few minutes: keep the strap near the phone.",
         buttons = {
             when {
                 finished == null -> {}
@@ -324,7 +325,8 @@ private fun FirstSync(app: StrapApp, onDone: () -> Unit) {
                 trackColor = LocalRidgeColors.current.surface3)
             Text(describe(state), style = RidgeType.paragraph)
         } else if (finished.failure == null) {
-            Text("All set. Your days are on the server.", style = RidgeType.cardTitle)
+            Text("All set. Your days are on this phone.", style = RidgeType.cardTitle)
+            if (backup) Text("Your server gets a copy every night, while the phone charges on Wi-Fi.", style = RidgeType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Text(finished.failure, style = RidgeType.paragraph, color = MaterialTheme.colorScheme.error)
             Text("Whatever arrived is kept; the next sync continues from there.", style = RidgeType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)

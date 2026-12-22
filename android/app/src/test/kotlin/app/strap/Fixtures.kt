@@ -165,3 +165,32 @@ class Http(private val answer: (String, String) -> Pair<Int, String>) : AutoClos
 
     override fun close() = socket.close()
 }
+
+/** An Android Keystore that holds one key, for tests that pair a strap: Robolectric has none. */
+class FakeKeyStore : java.security.KeyStoreSpi() {
+    override fun engineGetKey(alias: String?, password: CharArray?): java.security.Key = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES")
+    override fun engineLoad(stream: java.io.InputStream?, password: CharArray?) = Unit
+    override fun engineGetCertificateChain(alias: String?) = null
+    override fun engineGetCertificate(alias: String?) = null
+    override fun engineGetCreationDate(alias: String?) = null
+    override fun engineSetKeyEntry(alias: String?, key: java.security.Key?, password: CharArray?, chain: Array<out java.security.cert.Certificate>?) = Unit
+    override fun engineSetKeyEntry(alias: String?, key: ByteArray?, chain: Array<out java.security.cert.Certificate>?) = Unit
+    override fun engineSetCertificateEntry(alias: String?, cert: java.security.cert.Certificate?) = Unit
+    override fun engineDeleteEntry(alias: String?) = Unit
+    override fun engineAliases() = java.util.Collections.emptyEnumeration<String>()
+    override fun engineContainsAlias(alias: String?) = true
+    override fun engineSize() = 1
+    override fun engineIsKeyEntry(alias: String?) = true
+    override fun engineIsCertificateEntry(alias: String?) = false
+    override fun engineGetCertificateAlias(cert: java.security.cert.Certificate?) = null
+    override fun engineStore(stream: java.io.OutputStream?, password: CharArray?) = Unit
+
+    companion object {
+        fun install() {
+            if (java.security.Security.getProvider("AndroidKeyStore") == null)
+                java.security.Security.addProvider(object : java.security.Provider("AndroidKeyStore", 1.0, "for tests") {
+                    init { put("KeyStore.AndroidKeyStore", FakeKeyStore::class.java.name) }
+                })
+        }
+    }
+}
