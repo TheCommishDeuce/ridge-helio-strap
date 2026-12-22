@@ -97,6 +97,11 @@ class Owner(private val store: LocalStore, private val server: () -> BackupServe
         store.batch { store.setMetaValue(PROFILE, stored); store.setMetaValue(PROFILE_PUSHED, "0") }
     }
 
+    /** The profile waits for the server again: for the full upload ([PushClient]). */
+    fun resendProfile() {
+        if (store.metaValue(PROFILE) != null) store.setMetaValue(PROFILE_PUSHED, "0")
+    }
+
     // ── the journal ────────────────────────────────────────────────────────
 
     /** Entries from [from] until [until], newest first. */

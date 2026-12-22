@@ -187,6 +187,7 @@ class LocalStoreTest : PhoneTest() {
 
         val store = LocalStore(context)
         assertEquals("yes", store.metaValue("kept"))
+        assertTrue(store.fullUploadDue(), "a store from before 0.11.1 goes up once more")
         val data = store.scienceData(zones, null, emptyList())
         assertEquals(listOf(58.0), data.samples("hr", at("2026-09-01", "00:00"), at("2026-09-02", "00:00")).map { it.value })
         val night = data.sleepSessions(at("2026-09-01"), at("2026-09-03")).single()

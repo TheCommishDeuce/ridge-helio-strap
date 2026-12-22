@@ -532,7 +532,7 @@ class SyncRunner(private val context: Context, private val store: LocalStore, pr
         if (context.checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) {
             return "Upload skipped: network access is off for this app (App info → Permissions → Network)."
         }
-        val outcome = PushClient(store, (context.applicationContext as app.strap.StrapApp).zones, ::log).push(link) { _state.value = SyncState.Uploading(it) }
+        val outcome = PushClient(store, app().zones, app().owner, ::log).push(link) { _state.value = SyncState.Uploading(it) }
         log("push: ${outcome.samples} samples, ${outcome.records} records, failure=${outcome.failure}")
         return outcome.failure?.let { "Upload stopped: $it (it resumes with the next backup)" }
     }

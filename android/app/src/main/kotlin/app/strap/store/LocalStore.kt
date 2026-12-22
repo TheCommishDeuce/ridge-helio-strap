@@ -41,6 +41,7 @@ import java.time.LocalDate
 class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null, 8) {
     override fun onCreate(db: SQLiteDatabase) {
         SCHEMA.forEach(db::execSQL)
+        setMeta(db, FULL_UPLOAD, DONE) // for stores older versions filled, not this one
     }
 
     /**
@@ -321,23 +322,23 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
 
     // ── outbox for the server push ──────────────────────────────────────────
 
-    /** One sample waiting for the server. */
-    class UnsentSample(val metric: String, val ts: Long, val value: Double) {
+    /** One sample as it is stored, for an upload. */
+    class StoredSample(val metric: String, val ts: Long, val value: Double) {
         /** The server's shape. */
         fun toJson(): JSONObject = JSONObject().put("metric", metric).put("ts", ts).put("value", value)
     }
 
     /** Up to [limit] unsent samples, oldest first. */
-    fun unpushedSamples(limit: Int): List<UnsentSample> = readableDatabase.rawQuery(
+    fun unpushedSamples(limit: Int): List<StoredSample> = readableDatabase.rawQuery(
         "SELECT metric, ts, value FROM samples WHERE pushed = 0 ORDER BY ts LIMIT ?", arrayOf(limit.toString()),
     ).use { c ->
         buildList {
-            while (c.moveToNext()) add(UnsentSample(c.getString(0), c.getLong(1), c.getDouble(2)))
+            while (c.moveToNext()) add(StoredSample(c.getString(0), c.getLong(1), c.getDouble(2)))
         }
     }
 
     /** Marks [sent] as on the server. A sync can store a new value while they upload: that one still waits. */
-    fun markSamplesPushed(sent: List<UnsentSample>) = transaction { db ->
+    fun markSamplesPushed(sent: List<StoredSample>) = transaction { db ->
         val st = db.compileStatement("UPDATE samples SET pushed = 1 WHERE metric = ? AND ts = ? AND value = ?")
         for (s in sent) {
             st.bindString(1, s.metric); st.bindLong(2, s.ts); st.bindDouble(3, s.value); st.executeUpdateDelete(); st.clearBindings()
@@ -368,6 +369,40 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
         for (table in RECORD_CAPS.keys) db.execSQL("UPDATE $table SET pushed = ${if (sent) 1 else 0} WHERE pushed = $ON_ITS_WAY")
     }
 
+    // The one full upload (0.11.1). Until 0.11.0 a row stored or changed while an upload ran could be
+    // marked as sent without being sent, and nothing tells it apart: so a store from before goes up once
+    // more, whole. The server keeps one row per time, so what it already has stays as it is.
+
+    /** Whether this store still has to start its full upload. */
+    fun fullUploadDue(): Boolean = metaValue(FULL_UPLOAD) == null
+
+    /**
+     * Starts it: the strap's own nights, every workout and counter reading wait again. A night with
+     * an end of its own came from the server ([restoreSleep]): it is there, and maybe not the strap's.
+     * The samples are too many to mark (it would hold the store for seconds): [fullUploadPage] walks them.
+     */
+    fun startFullUpload() = transaction { db ->
+        db.execSQL("UPDATE sleep_sessions SET pushed = 0 WHERE pushed = 1 AND end_ts IS NULL")
+        db.execSQL("UPDATE workouts SET pushed = 0 WHERE pushed = 1")
+        db.execSQL("UPDATE daily_totals SET pushed = 0 WHERE pushed = 1")
+        setMeta(db, FULL_UPLOAD, "")
+    }
+
+    /** The next [limit] samples of it, from where [fullUploadSent] left off; none once it is through. */
+    fun fullUploadPage(limit: Int): List<StoredSample> {
+        val at = metaValue(FULL_UPLOAD) ?: return emptyList()
+        if (at == DONE) return emptyList()
+        // One still waiting goes with the usual upload.
+        return readableDatabase.rawQuery(
+            "SELECT metric, ts, value FROM samples WHERE pushed = 1 AND (metric, ts) > (?, ${at.substringAfter(' ', "0").toLong()}) ORDER BY metric, ts LIMIT $limit",
+            arrayOf(at.substringBefore(' ')),
+        ).use { c -> buildList { while (c.moveToNext()) add(StoredSample(c.getString(0), c.getLong(1), c.getDouble(2))) } }
+    }
+
+    /** The server has everything up to [last]; null: there was nothing left, it is through. */
+    fun fullUploadSent(last: StoredSample?) = setMetaValue(FULL_UPLOAD, last?.let { "${it.metric} ${it.ts}" } ?: DONE)
+
+    /** A field a restored row has no value for is left out: the server then keeps what it has, where a 0 would replace it. */
     private fun recordsOnTheirWay(db: SQLiteDatabase): JSONObject {
         val sleep = JSONArray()
         db.rawQuery("SELECT is_nap, avg_hr, score, rem_min, light_min, deep_min, wake_min, stages FROM sleep_sessions WHERE pushed = $ON_ITS_WAY ORDER BY start", null).use { c ->
@@ -378,8 +413,8 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
                     .put("start_ts", stages.getJSONArray(0).getLong(0))
                     .put("end_ts", stages.getJSONArray(stages.length() - 1).getLong(1))
                     .put("kind", if (c.getInt(0) == 1) "nap" else "main")
-                    .put("avg_hr", c.getInt(1)).put("score", c.getInt(2))
-                    .put("rem_min", c.getInt(3)).put("light_min", c.getInt(4)).put("deep_min", c.getInt(5)).put("wake_min", c.getInt(6))
+                    .put("avg_hr", c.intOrNull(1)).put("score", c.intOrNull(2))
+                    .put("rem_min", c.intOrNull(3)).put("light_min", c.intOrNull(4)).put("deep_min", c.intOrNull(5)).put("wake_min", c.intOrNull(6))
                     .put("stages", stages))
             }
         }
@@ -387,7 +422,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
         db.rawQuery("SELECT start, sport, duration_s, calories, avg_hr, max_hr, min_hr FROM workouts WHERE pushed = $ON_ITS_WAY ORDER BY start", null).use { c ->
             while (c.moveToNext()) {
                 workouts.put(JSONObject().put("start_ts", c.getLong(0)).put("sport", c.getInt(1)).put("duration_s", c.getInt(2))
-                    .put("calories", c.getInt(3)).put("avg_hr", c.getInt(4)).put("max_hr", c.getInt(5)).put("min_hr", c.getInt(6)))
+                    .put("calories", c.intOrNull(3)).put("avg_hr", c.intOrNull(4)).put("max_hr", c.intOrNull(5)).put("min_hr", c.intOrNull(6)))
             }
         }
         val totals = JSONArray()
@@ -772,6 +807,10 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
 
         /** `pushed` while a record is in an upload that has not ended: neither waiting (0) nor sent (1). */
         private const val ON_ITS_WAY = 2
+
+        /** Where the full upload stands: absent before it, "" or the last sample sent ("metric ts") during it, then [DONE]. */
+        internal const val FULL_UPLOAD = "full_upload"
+        private const val DONE = "done"
 
         /** The most of each the server takes in one request (server `ingest/models.py`); it refuses the whole request over it. */
         private val RECORD_CAPS = linkedMapOf("sleep_sessions" to 200, "workouts" to 500, "daily_totals" to 400)

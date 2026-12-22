@@ -43,6 +43,10 @@ class ZoneLog(context: Context) {
         save(entries().map { if (it.since in since) it.copy(pushed = true) else it })
     }
 
+    /** Every change waits again: for the full upload ([PushClient]). */
+    @Synchronized
+    fun markUnpushed() = save(entries().map { it.copy(pushed = false) })
+
     private data class Entry(val since: Long, val zone: String, val pushed: Boolean)
 
     private fun entries(): MutableList<Entry> = runCatching {

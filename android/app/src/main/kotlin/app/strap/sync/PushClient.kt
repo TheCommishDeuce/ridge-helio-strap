@@ -17,11 +17,21 @@ import java.net.URL
  * are re-derived with it. A row is marked sent only after a 200, so an interrupted push resumes
  * where it stopped. [SyncRunner] runs one upload at a time, but a sync can store new rows while
  * one is on: only what a request carried is marked sent.
+ *
+ * A store from before 0.11.1 also goes up once more as a whole ([LocalStore.startFullUpload]):
+ * its records as if they had never been sent, then its samples, after everything new, so a
+ * long one never holds the day's data up. It resumes where it stopped.
  */
-class PushClient(private val store: LocalStore, private val zones: ZoneLog, private val log: (String) -> Unit) {
+class PushClient(private val store: LocalStore, private val zones: ZoneLog, private val owner: Owner, private val log: (String) -> Unit) {
     data class Outcome(val samples: Int, val records: Int, val failure: String?)
 
     fun push(link: ServerLink, onProgress: (String) -> Unit = {}): Outcome {
+        if (store.fullUploadDue()) {
+            log("full upload: everything goes up once more")
+            zones.markUnpushed()
+            owner.resendProfile() // sent by [Owner.push], after this
+            store.startFullUpload() // last: a start cut short is made again
+        }
         // Timezone changes go first (D31): the server dates everything after by them.
         zones.record()
         val changes = zones.unpushed()
@@ -53,7 +63,17 @@ class PushClient(private val store: LocalStore, private val zones: ZoneLog, priv
             store.settleRecords(sent = true)
             records += count
         }
-        return Outcome(sent, records, null)
+        var again = 0
+        while (true) {
+            val page = store.fullUploadPage(PAGE)
+            if (page.isEmpty()) break
+            onProgress("uploading your history once more: $again sent")
+            post(link, JSONObject().put("samples", JSONArray(page.map { it.toJson() })))?.let { return Outcome(sent + again, records, it) }
+            store.fullUploadSent(page.last())
+            again += page.size
+        }
+        store.fullUploadSent(null)
+        return Outcome(sent + again, records, null)
     }
 
     /** Null on success; otherwise a secret-free sentence. */
