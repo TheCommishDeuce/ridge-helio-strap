@@ -41,6 +41,7 @@ import app.strap.ui.components.Subtle
 import app.strap.ui.components.bar
 import app.strap.ui.components.changeNote
 import app.strap.ui.components.clockOf
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.theme.LocalMetricColors
 import app.strap.ui.theme.LocalRidgeColors
 import app.strap.ui.theme.RidgeType
@@ -199,7 +200,7 @@ internal fun StepsCard(data: TodayData, onOpen: () -> Unit, live: Long? = null) 
         CardHeader("Steps", if (liveToday != null) "live · $usual" else usual, chevron = true, icon = Icons.AutoMirrored.Rounded.DirectionsWalk, tone = c.stepsTone)
         Headline(steps?.let { "%,d".format(it.roundToInt()) } ?: "—", "steps",
             changeNote(steps?.let { v -> reference?.let { v - it } }, "vs usual", magnitude = { "%,d".format(it.roundToInt()) }, meaningful = (reference ?: 0.0) * 0.05),
-            listOf("Distance" to (data.distanceM?.let { "%.1f km".format(it / 1000) } ?: "—"), "Active" to (data.activeMin?.let { "${it.roundToInt()} min" } ?: "—")))
+            listOf("Distance" to (data.distanceM?.let(LocalUnits.current::distance) ?: "—"), "Active" to (data.activeMin?.let { "${it.roundToInt()} min" } ?: "—")))
         val slices = data.curves.steps
         val most = (slices.maxOfOrNull { it.v } ?: 0.0).coerceAtLeast(1.0)
         SliceBars(data, slices.filter { it.v > 0 }.map { SliceBar(it.t, (it.v / most).toFloat(), color) })

@@ -26,6 +26,11 @@ OpenStrap (https://github.com/sayed0am/openstrap), MIT/Apache-2.0.
   strap's sport-code table (strap-science Sports.kt, the codes and their English names) is
   taken from its Workouts.kt, Copyright the OpenStrap authors, Apache License 2.0.
 
+aamikus, helio-strap-protocol (https://github.com/aamikus/helio-strap-protocol), CC BY 4.0.
+  Measurements on a Helio Strap restated in docs/spec/01-strap-protocol.md, marked there: HRV as
+  RMSSD, two apps sharing one link, the raw sensor stream, and the 0x07, 0x27, 0x2c, 0x55 and
+  0x57 history types.
+
 HelioCore: read as a protocol reference only; no code taken.
 
 huami_token: read as the reference for the Zepp cloud sign-in request that

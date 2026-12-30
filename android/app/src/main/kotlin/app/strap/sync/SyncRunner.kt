@@ -455,6 +455,7 @@ class SyncRunner(private val context: Context, private val store: LocalStore, pr
             when (val f = result.failure) {
                 null -> null
                 FetchFailure.RoundLimit -> "More history than one sync fetches: what arrived was saved, and the next sync continues from there."
+                FetchFailure.Busy -> "Another app is using the strap, so the sync stopped early (what arrived was saved). Take away the Zepp app's Nearby devices permission, then sync again."
                 else -> "Sync stopped early: $f (what arrived was saved)"
             }
         }

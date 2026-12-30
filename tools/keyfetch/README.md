@@ -59,8 +59,9 @@ in the Android keystore.
 
 ## Keeping the Zepp app out of the way
 
-Only one app can talk to the strap at a time. Keep the Zepp app installed (it is the only
-way to update the firmware) but stop it from grabbing the strap: revoke its **Nearby
+On the same phone, the Zepp app and Ridge share one Bluetooth link to the strap and get in
+each other's way: a sync can take longer or stop early. Keep the Zepp app installed (it is the
+only way to update the firmware) but stop it from using the strap: revoke its **Nearby
 devices** permission, or force-stop it.
 
 **Updating the firmware**, deliberately and not automatically:

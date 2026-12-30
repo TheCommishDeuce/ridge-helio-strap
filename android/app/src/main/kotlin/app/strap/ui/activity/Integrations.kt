@@ -57,6 +57,8 @@ import app.strap.ui.components.SpanLine
 import app.strap.ui.components.Subtle
 import app.strap.ui.components.clockOf
 import app.strap.ui.components.duration
+import app.strap.ui.settings.LocalUnits
+import app.strap.ui.settings.Units
 import app.strap.ui.theme.LocalMetricColors
 import app.strap.ui.theme.RidgeType
 import strap.science.TimedValue
@@ -89,8 +91,9 @@ internal fun GymRows(sessions: List<GymSession>, onGym: (GymSession) -> Unit) {
 @Composable
 internal fun TrackRows(tracks: List<Track>, all: Boolean = true, held: (Track) -> Int = { 0 }, onTrack: (Long) -> Unit) {
     val tone = LocalMetricColors.current.stepsTone
+    val units = LocalUnits.current
     RowsCard(tracks.map { t ->
-        RowItem(modeIcon(t), modeName(t), listOfNotNull(t.ownM?.let(::km), duration(t.ownS / 60.0),
+        RowItem(modeIcon(t), modeName(t), listOfNotNull(t.ownM?.let(units::shortDistance), duration(t.ownS / 60.0),
             t.split?.carried?.size?.takeIf { it > 0 }?.let { if (it == 1) "1 ride left out" else "$it rides left out" },
             held(t).takeIf { it > 0 }?.let { if (it == 1) "1 strap workout" else "$it strap workouts" }).joinToString(" · "),
             "${clockOf(t.start.toEpochMilli())} · Dawarich", tone.container to tone.accent) { onTrack(t.id) }
@@ -254,7 +257,8 @@ fun TrackScreen(api: Reader, day: LocalDate, id: Long, onWorkout: (Workout) -> U
         }
     }
     // Records need the past year's tracks: read after the track is up, so they never hold it back.
-    LaunchedEffect(tracks) { tracks?.singleOrNull()?.let { records = trackPlacings(api, it) } }
+    val units = LocalUnits.current
+    LaunchedEffect(tracks, units) { tracks?.singleOrNull()?.let { records = trackPlacings(api, it, units) } }
     val ts = tracks?.takeIf { it.isNotEmpty() } ?: return Loading(error)
     val c = LocalMetricColors.current
     val one = ts.singleOrNull()
@@ -273,10 +277,10 @@ fun TrackScreen(api: Reader, day: LocalDate, id: Long, onWorkout: (Workout) -> U
         item {
             RidgeCard(spacing = 12.dp) {
                 if (one != null) StrainRow(detail, "this ${modeName(one).lowercase()}")
-                CardFoot(listOf("Distance" to (ts.mapNotNull { it.ownM }.takeIf { it.isNotEmpty() }?.sum()?.let(::km) ?: "—"),
+                CardFoot(listOf("Distance" to (ts.mapNotNull { it.ownM }.takeIf { it.isNotEmpty() }?.sum()?.let(units::shortDistance) ?: "—"),
                     "Time" to duration(ts.sumOf { it.ownS } / 60.0),
                     if (one != null) "Avg HR" to bpm(hr.map { it.value }.average()) else "Tracks" to "${ts.size}"))
-                Subtle(sourceLine(ts, one != null), style = RidgeType.caption)
+                Subtle(sourceLine(ts, one != null, units), style = RidgeType.caption)
             }
         }
         if (one != null) {
@@ -309,7 +313,7 @@ fun TrackScreen(api: Reader, day: LocalDate, id: Long, onWorkout: (Workout) -> U
 }
 
 /** Where the figures come from: the parts moved by the owner when the track could be cut, else Dawarich's whole track. */
-private fun sourceLine(ts: List<Track>, one: Boolean): String {
+private fun sourceLine(ts: List<Track>, one: Boolean, units: Units): String {
     val carried = ts.sumOf { it.split?.carried?.size ?: 0 }
     val hr = if (one) " Heart rate is the strap's." else ""
     return when {
@@ -318,7 +322,7 @@ private fun sourceLine(ts: List<Track>, one: Boolean): String {
         else -> "Distance and time count only what you walked, ran or rode yourself, from your tracker's points. " +
             "${if (carried == 1) "1 stretch" else "$carried stretches"} faster than walking, with your heart rate below zone 2 on the strap, " +
             "${if (carried == 1) "was" else "were"} a ride on something (dashed on the map) and ${if (carried == 1) "is" else "are"} left out. " +
-            "Dawarich counts ${ts.mapNotNull { it.distanceM }.sum().let(::km)} for the whole track.$hr"
+            "Dawarich counts ${ts.mapNotNull { it.distanceM }.sum().let(units::shortDistance)} for the whole track.$hr"
     }
 }
 
@@ -361,8 +365,6 @@ private fun StrainRow(d: WorkoutDetail?, what: String) {
 private fun minutes(a: Instant, b: Instant): Double = java.time.Duration.between(a, b).seconds / 60.0
 
 private fun bpm(v: Double?): String = v?.takeIf { !it.isNaN() }?.let { "${it.roundToInt()} bpm" } ?: "—"
-
-internal fun km(m: Int): String = if (m < 1000) "$m m" else "%.1f km".format(m / 1000.0)
 
 /** Walk, run or ride by the strap (D42): running steps are a run, walking steps a walk, a recorded workout without steps a ride. */
 internal fun modeName(t: Track): String = when (t.moved) {

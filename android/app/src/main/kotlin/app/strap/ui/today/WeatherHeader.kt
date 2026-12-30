@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import app.strap.integrations.WeatherKind
 import app.strap.integrations.WeatherNow
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.theme.RidgeType
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -56,12 +57,13 @@ private val WeatherKind.icon: ImageVector
 /** "Ghent · ☂ 7° Rain · H 9° L 3°", under the week strip's top on today. */
 @Composable
 internal fun WeatherLine(w: WeatherNow, modifier: Modifier = Modifier) {
+    val units = LocalUnits.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         w.place?.let { Text(it, style = RidgeType.label) }
         Icon(w.kind.icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
-        Text("${w.tempC.roundToInt()}° ${w.kind.words}", style = RidgeType.label)
-        Text("· H ${w.highC.roundToInt()}° L ${w.lowC.roundToInt()}°", style = RidgeType.label, color = muted)
+        Text("${units.temperature(w.tempC).roundToInt()}° ${w.kind.words}", style = RidgeType.label)
+        Text("· H ${units.temperature(w.highC).roundToInt()}° L ${units.temperature(w.lowC).roundToInt()}°", style = RidgeType.label, color = muted)
     }
 }
 

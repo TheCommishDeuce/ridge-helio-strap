@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.shell.Shell
 import app.strap.ui.theme.MetricTone
 import app.strap.ui.theme.MetricColors
@@ -278,12 +279,13 @@ private fun AppShell(app: StrapApp, requestedTab: MutableState<Tab?>, requestedW
     }
 
     val shownCards by app.visibility.shown.collectAsState()
+    val units by app.unitChoice.units.collectAsState()
     // Today's weather (D52): fetched while Today is up, at most every 30 minutes.
     val weatherOn by app.weather.settingsFlow.collectAsState()
     val weatherNow by app.weather.now.collectAsState()
     LaunchedEffect(shell.tab, weatherOn, sync) { if (shell.tab == Tab.TODAY && weatherOn.on) app.weather.refresh() }
     val weatherShown = weatherNow.takeIf { weatherOn.on && shownCards.card(TodayCard.WEATHER) }
-    CompositionLocalProvider(LocalInfo provides { shell.sheet = it }, LocalSnackbar provides showSnack, LocalShown provides shownCards) {
+    CompositionLocalProvider(LocalInfo provides { shell.sheet = it }, LocalSnackbar provides showSnack, LocalShown provides shownCards, LocalUnits provides units) {
         NightTheme(enabled = top == null && shell.tab == Tab.SLEEP) {
             // Each screen's tone fades in from the very top, behind the status and top bars (Bevel's screens).
             val tone = screenTone(shell, colors)

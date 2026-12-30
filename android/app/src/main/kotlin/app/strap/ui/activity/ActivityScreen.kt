@@ -76,6 +76,7 @@ import app.strap.ui.components.Tile
 import app.strap.ui.components.TileGrid
 import app.strap.ui.components.trendNote
 import app.strap.ui.components.clockOf
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.theme.LocalMetricColors
 import app.strap.ui.theme.LocalRidgeColors
 import app.strap.ui.theme.MetricColors
@@ -233,6 +234,7 @@ fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, 
             val w = dayWorkouts.firstOrNull()
             val g = dayGym.firstOrNull()
             val t = dayTrained.firstOrNull()
+            val units = LocalUnits.current
             val rangeLine = range?.let { " Your 7-day load is ${it.acute.roundToInt()}, ${it.words.lowercase()} (${it.low.roundToInt()}–${it.high.roundToInt()})." } ?: ""
             RidgeCard(spacing = 6.dp) {
                 val status = d.statuses[day]?.takeIf { it != DayStatus.ACTIVE }
@@ -242,7 +244,7 @@ fun ActivityScreen(api: Reader, refreshKey: Any?, onWorkout: (Workout) -> Unit, 
                     tone = if (!trained && status != null) status.tone() else c.strainTone)
                 Text((when {
                     g != null -> "${g.name ?: "A gym session"}, ${java.time.Duration.between(g.start, g.end).toMinutes()} minutes in openGym."
-                    t != null -> "A ${t.ownM?.let { km(it) + " " } ?: ""}${modeName(t).lowercase()}, ${duration(t.ownS / 60.0)}, from Dawarich."
+                    t != null -> "A ${t.ownM?.let { units.shortDistance(it) + " " } ?: ""}${modeName(t).lowercase()}, ${duration(t.ownS / 60.0)}, from Dawarich."
                     w != null -> "A ${w.durationS / 60}-minute workout${w.avgHr?.let { " at an average of $it bpm" } ?: ""}."
                     else -> "No workout recorded on this day."
                 }) + rangeLine, style = RidgeType.body, color = muted)

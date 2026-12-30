@@ -68,6 +68,7 @@ import app.strap.ui.components.Sparkline
 import app.strap.ui.components.Subtle
 import app.strap.ui.components.hm
 import app.strap.ui.settings.LocalShown
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.settings.Metric
 import app.strap.ui.theme.LocalMetricColors
 import app.strap.ui.theme.LocalRidgeColors
@@ -133,9 +134,10 @@ private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
 fun BiologyScreen(api: Reader, owner: Owner, refreshKey: Any?, onSleep: () -> Unit, onGym: (GymSession) -> Unit, onWorkout: (Workout) -> Unit) {
     var data by remember { mutableStateOf<BiologyData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(refreshKey) {
+    val units = LocalUnits.current
+    LaunchedEffect(refreshKey, units) {
         try {
-            data = loadBiology(api, owner, LocalDate.now())
+            data = loadBiology(api, owner, LocalDate.now(), units)
             error = null
         } catch (e: ApiException) {
             error = e.message
@@ -147,7 +149,7 @@ fun BiologyScreen(api: Reader, owner: Owner, refreshKey: Any?, onSleep: () -> Un
     var chart by remember { mutableStateOf<Signal?>(null) }
     val showAge = LocalShown.current.metric(Metric.BIO_AGE)
     open?.let { t -> HabitSheet(t, d, showAge, onSleep, onGym, onWorkout) { open = null } }
-    chart?.let { s -> s.daily?.let { DailyChartSheet(s.kind.label, s.kind.unit, it, d.day, signalColor(s.kind, c), s.kind::format) { chart = null } } }
+    chart?.let { s -> s.daily?.let { DailyChartSheet(s.kind.label, s.unit, it, d.day, signalColor(s.kind, c), s.kind::format) { chart = null } } }
     val habits = HABITS.filter { d.now(it) != null }.let { l -> if (showAge) l.sortedByDescending(d::gain) else l }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showAge) {
@@ -397,7 +399,7 @@ private fun SignalRow(s: Signal, color: Color, onOpen: () -> Unit) {
         change == null -> "Too new to compare" to muted
         s.steady -> "Steady" to muted
         else -> {
-            val by = (if (change > 0) "+" else "−") + s.kind.withUnit(kotlin.math.abs(change))
+            val by = (if (change > 0) "+" else "−") + s.withUnit(kotlin.math.abs(change))
             by + (s.since?.let { " since ${it.format(DAY)}" } ?: " on your usual ${s.kind.format(s.usual!!)}") to
                 when { s.kind.higherBetter == null -> muted; s.kind.higherBetter == change > 0 -> r.good; else -> r.warn }
         }
@@ -409,7 +411,7 @@ private fun SignalRow(s: Signal, color: Color, onOpen: () -> Unit) {
             Text(note, style = RidgeType.caption, color = noteColor)
         }
         Sparkline(s.course, color, Modifier.padding(start = 8.dp).width(64.dp), height = 26.dp)
-        Text(s.kind.withUnit(s.now), style = RidgeType.rowTitle, textAlign = TextAlign.End, modifier = Modifier.width(82.dp))
+        Text(s.withUnit(s.now), style = RidgeType.rowTitle, textAlign = TextAlign.End, modifier = Modifier.width(82.dp))
         // Weight has no chart to open: the journal keeps it.
         if (s.daily != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = muted, modifier = Modifier.padding(start = 2.dp).size(20.dp))
         else Spacer(Modifier.width(22.dp))

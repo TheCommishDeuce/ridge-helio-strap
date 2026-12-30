@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.theme.LocalMetricColors
 import app.strap.ui.theme.LocalRidgeColors
 import app.strap.ui.theme.MetricTone
@@ -111,14 +112,15 @@ private fun Chip(icon: ImageVector, label: String, tone: MetricTone, onClick: ()
 @Composable
 internal fun WeightDialog(onDismiss: () -> Unit, onSave: (Double) -> Unit) {
     var text by remember { mutableStateOf("") }
-    val kg = text.replace(',', '.').toDoubleOrNull()?.takeIf { it in 20.0..400.0 }
+    val units = LocalUnits.current
+    val kg = text.replace(',', '.').toDoubleOrNull()?.let(units::toKg)?.takeIf { it in 20.0..400.0 }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = LocalRidgeColors.current.surface3,
         shape = RoundedCornerShape(28.dp),
         title = { Text("Weight") },
         text = {
-            OutlinedTextField(text, { text = it }, label = { Text("kg") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            OutlinedTextField(text, { text = it }, label = { Text(units.weightUnit) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         },
         confirmButton = { TextButton(enabled = kg != null, onClick = { kg?.let(onSave) }) { Text("Save") } },

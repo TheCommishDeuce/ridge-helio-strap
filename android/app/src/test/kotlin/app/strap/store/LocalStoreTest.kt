@@ -198,6 +198,16 @@ class LocalStoreTest : PhoneTest() {
     }
 
     @Test
+    fun `a time ahead of the clock does not hold up its stream`() {
+        val store = Phone().store
+        val t = at("2026-09-05", "10:00")
+        val far = at("2088-07-22")
+        store.save(sync(t, samples = listOf(Sample(t, Metric.HRV, 40.0), Sample(far, Metric.HRV, 51.0), Sample(far, Metric.MAX_HR, 51.0))), null)
+        val w = store.window(now = t.plusSeconds(3600))
+        assertEquals(mapOf(Metric.HRV to t), w.lastSampleAt)
+    }
+
+    @Test
     fun `a fetch cut short by its round cap resumes from its cursor, which only moves forward`() {
         val store = Phone().store
         val t = at("2026-09-05", "10:00")

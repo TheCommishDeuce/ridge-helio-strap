@@ -49,6 +49,7 @@ class SummaryAndSeriesTest {
             "Possible early signal — consider lighter activity today. Breathing rate −0.2 bpm vs your 14-day baseline; skin temperature +1.51°C. Not a diagnosis.",
             illnessFraming(-0.2, 1.51, false),
         )
+        assertTrue("Skin temperature +0.63°F." in illnessFraming(null, 0.63, false, degrees = "°F"))
     }
 
     @Test

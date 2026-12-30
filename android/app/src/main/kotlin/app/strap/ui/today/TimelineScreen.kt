@@ -64,6 +64,7 @@ import app.strap.ui.journal.QuickLogRow
 import app.strap.ui.journal.WeightDialog
 import app.strap.ui.journal.journalTone
 import app.strap.ui.journal.journalIcon
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.theme.LocalMetricColors
 import app.strap.ui.theme.LocalRidgeColors
 import app.strap.ui.theme.RidgeType
@@ -231,7 +232,7 @@ private fun LogSheet(hour: Int, onDismiss: () -> Unit, onWeight: () -> Unit, onP
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onWeight).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconCircle(journalIcon("weight", null), wt.container, wt.accent, size = 36.dp, iconSize = 18.dp)
                 Text("Weight", style = RidgeType.rowTitle, modifier = Modifier.weight(1f).padding(start = 12.dp))
-                Subtle("kg", style = RidgeType.body)
+                Subtle(LocalUnits.current.weightUnit, style = RidgeType.body)
             }
         }
     }

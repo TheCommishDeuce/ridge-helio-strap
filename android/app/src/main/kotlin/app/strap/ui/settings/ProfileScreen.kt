@@ -62,11 +62,13 @@ fun ProfileScreen(owner: Owner, onSaved: () -> Unit) {
     val saved = remember { owner.profile() }
     var dob by remember { mutableStateOf(saved?.dob) }
     var sex by remember { mutableStateOf(saved?.sex) }
-    var height by remember { mutableStateOf(saved?.heightCm?.let { "%.0f".format(it) } ?: "") }
+    val units = LocalUnits.current
+    // Null while the field holds no height; the saved one stays as it is until a field is edited.
+    var heightCm by remember { mutableStateOf(saved?.heightCm) }
+    var heightEmpty by remember { mutableStateOf(saved?.heightCm == null) }
     var srpa by remember { mutableStateOf(saved?.srpa) }
     var picking by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
-    val heightCm = height.replace(',', '.').toFloatOrNull()?.takeIf { it in 100f..250f }
     val changed = Profile(heightCm, sex, dob, srpa) != saved
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
@@ -88,9 +90,7 @@ fun ProfileScreen(owner: Owner, onSaved: () -> Unit) {
         }
         GroupHeader("Height", "With your weight: calories, distance from steps, and the VO₂max estimate.")
         RidgeCard {
-            OutlinedTextField(height, { height = it }, label = { Text("cm") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                isError = height.isNotEmpty() && heightCm == null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            HeightField(units, saved?.heightCm, isError = !heightEmpty && heightCm == null) { cm, empty -> heightCm = cm; heightEmpty = empty }
         }
         GroupHeader("Activity in a typical week", "Only the VO₂max estimate uses it. A step count cannot tell training from getting around, so it asks. Answer for your ordinary week, not your best one.")
         RidgeCard(spacing = 2.dp) {
@@ -101,7 +101,7 @@ fun ProfileScreen(owner: Owner, onSaved: () -> Unit) {
                 }
             }
         }
-        Button(enabled = changed && (height.isEmpty() || heightCm != null), modifier = Modifier.padding(top = 8.dp), onClick = {
+        Button(enabled = changed && (heightEmpty || heightCm != null), modifier = Modifier.padding(top = 8.dp), onClick = {
             owner.setProfile(Profile(heightCm, sex, dob, srpa))
             done = true
             onSaved()
@@ -123,6 +123,36 @@ fun ProfileScreen(owner: Owner, onSaved: () -> Unit) {
             colors = DatePickerDefaults.colors(containerColor = LocalRidgeColors.current.surface3),
         ) { DatePicker(state, colors = DatePickerDefaults.colors(containerColor = LocalRidgeColors.current.surface3)) }
     }
+}
+
+/** The height in cm, or in feet and inches. [onChange] gets it in cm, null when it is none, and whether nothing is typed. */
+@Composable
+private fun HeightField(units: Units, saved: Float?, isError: Boolean, onChange: (Float?, Boolean) -> Unit) {
+    val keyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
+    if (units == Units.METRIC) {
+        var cm by remember { mutableStateOf(saved?.let { "%.0f".format(it) } ?: "") }
+        OutlinedTextField(cm, { cm = it; onChange(parseHeight(it), it.isEmpty()) }, label = { Text("cm") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), isError = isError, keyboardOptions = keyboard)
+        return
+    }
+    val shown = saved?.let { Units.feetAndInches(it.toDouble()) }
+    var feet by remember { mutableStateOf(shown?.first?.toString() ?: "") }
+    var inches by remember { mutableStateOf(shown?.second?.toString() ?: "") }
+    fun changed() = onChange(parseHeight(feet, inches), feet.isEmpty() && inches.isEmpty())
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(feet, { feet = it; changed() }, label = { Text("ft") }, singleLine = true, modifier = Modifier.weight(1f), isError = isError, keyboardOptions = keyboard)
+        OutlinedTextField(inches, { inches = it; changed() }, label = { Text("in") }, singleLine = true, modifier = Modifier.weight(1f), isError = isError, keyboardOptions = keyboard)
+    }
+}
+
+/** A typed height in cm, or null when it is none a person has. */
+internal fun parseHeight(cm: String): Float? = cm.replace(',', '.').toFloatOrNull()?.takeIf { it in 100f..250f }
+
+/** The same from feet and inches; no inches typed are none. */
+internal fun parseHeight(feet: String, inches: String): Float? {
+    val ft = feet.trim().toIntOrNull() ?: return null
+    val inch = if (inches.isBlank()) 0.0 else inches.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 && it < 12 } ?: return null
+    return Units.toCm(ft, inch).toFloat().takeIf { it in 100f..250f }
 }
 
 private const val DAY_MS = 86_400_000L

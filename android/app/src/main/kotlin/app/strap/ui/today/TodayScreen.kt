@@ -34,11 +34,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import app.strap.ui.components.sliderPosition
 import app.strap.ui.settings.LocalShown
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.settings.Metric
 import app.strap.ui.settings.TodayCard
 import app.strap.ui.journal.JournalLogger
 import app.strap.ui.journal.QuickLogRow
 import app.strap.ui.journal.WeightDialog
+import app.strap.ui.settings.Units
+import app.strap.ui.settings.text
 import java.time.Instant
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -115,7 +118,7 @@ fun TodayContent(data: TodayData, nav: TodayNav, logger: JournalLogger, modifier
         if (weather != null && data.day == LocalDate.now() && shown.card(TodayCard.WEATHER)) item { WeatherLine(weather) }
         item { WeekStrip(data.stripDays, data.recoveryByDay, data.day, nav.selectDay) }
         item { StatusChip(data.status, { picking = true }) }
-        data.illness?.takeIf { it != hiddenIllness }?.let { text -> item { IllnessBanner(text, data.illnessNight, data.day, data.illnessCheck) { hiddenIllness = text } } }
+        data.illness?.takeIf { it.framing != hiddenIllness }?.let { f -> item { IllnessBanner(f.text(LocalUnits.current), data.illnessNight, data.day, data.illnessCheck) { hiddenIllness = f.framing } } }
         item { GaugesCard(data, nav) }
         // The sections in the order of the day; a switched-off card is left out (Settings → Sources and what you see).
         sectionOrder(data.day, data.night?.end, java.time.LocalTime.now()).filter { shown.card(it) }.forEach { section ->
@@ -228,6 +231,7 @@ private fun LastNight(data: TodayData, nav: TodayNav, skinTemp: Boolean = true) 
     val sleep = f["sleep"]
     val tst = data.sleepTstMin
     val need = sleep?.needMin
+    val units = LocalUnits.current
     fun missing(r: Reading) = Note(if (r is Reading.Withheld) "not yet" else " ", muted)
     TileGrid(listOfNotNull<@Composable (Modifier) -> Unit>(
         { m ->
@@ -260,8 +264,8 @@ private fun LastNight(data: TodayData, nav: TodayNav, skinTemp: Boolean = true) 
         },
         if (!skinTemp) null else { m ->
             val v = data.skinTemp.valueOrNull
-            Tile("Skin temp", v?.let { "%.1f".format(it) } ?: "—", m, "°C",
-                v?.let { changeNote(data.skinTemp.usual?.let { u -> it - u }, "vs usual", digits = 1, lowerBetter = true, meaningful = 0.3) } ?: missing(data.skinTemp),
+            Tile("Skin temp", v?.let { "%.1f".format(units.temperature(it)) } ?: "—", m, units.degrees,
+                v?.let { changeNote(data.skinTemp.usual?.let { u -> units.temperatureChange(it - u) }, "vs usual", digits = 1, lowerBetter = true, meaningful = units.temperatureChange(0.3)) } ?: missing(data.skinTemp),
                 onClick = nav.recovery, slider = sliderPosition(v, data.skinTemp.usual, span = 1.0))
         },
     ))
@@ -313,7 +317,7 @@ private fun IllnessBanner(text: String, night: LocalDate?, day: LocalDate, check
             Text(flagNight(night, day), style = RidgeType.label, color = tone.onContainer)
             // The fixed, reviewed sentence (names the baseline, says "not a diagnosis").
             Text(text, style = RidgeType.body, color = tone.onContainer)
-            lastNightCheck(night, day, check)?.let { Text(it, style = RidgeType.body, color = tone.onContainer.copy(alpha = 0.8f)) }
+            lastNightCheck(night, day, check, LocalUnits.current)?.let { Text(it, style = RidgeType.body, color = tone.onContainer.copy(alpha = 0.8f)) }
         }
         IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Dismiss", tint = tone.onContainer) }
     }
@@ -330,21 +334,22 @@ internal fun signedFixed(x: Double, digits: Int): String {
 }
 
 /** When the flag is from an earlier night: what last night's check found, against the same 14-night rule. */
-internal fun lastNightCheck(night: LocalDate?, day: LocalDate, check: IllnessCheck?): String? {
+internal fun lastNightCheck(night: LocalDate?, day: LocalDate, check: IllnessCheck?, units: Units): String? {
     if (night == null || night == day || check == null) return null
     val parts = listOfNotNull(
         check.rrDelta?.let { "breathing rate ${signedFixed(it, 1)} bpm" },
-        check.tempDelta?.let { "skin temperature ${signedFixed(it, 2)}°C" },
+        check.tempDelta?.let { "skin temperature ${signedFixed(units.temperatureChange(it), 2)}${units.degrees}" },
     )
     if (parts.isEmpty()) return null
     return "Last night: ${parts.joinToString(", ")} against the 14 nights before; no new signal."
 }
 
-/** "Caffeine · 95 mg"; a status "Marked sick". */
-internal fun journalHeadline(e: JournalEntry): String {
+/** "Caffeine · 95 mg"; a weight in [units]; a status "Marked sick". */
+internal fun journalHeadline(e: JournalEntry, units: Units): String {
     if (e.kind == "status") return "Marked " + app.strap.sync.DayStatus.of(e.name).label.lowercase()
-    val amount = e.amount.let { if (it % 1.0 == 0.0) it.toInt().toString() else "%.1f".format(it) }
-    val unit = e.unit.let { if (it == "drink" || it == "drinks" || it == "standard") "standard" else it }
+    val weight = e.kind == "weight" && e.unit == "kg"
+    val amount = (if (weight) (units.weight(e.amount) * 10).roundToInt() / 10.0 else e.amount).let { if (it % 1.0 == 0.0) it.toInt().toString() else "%.1f".format(it) }
+    val unit = e.unit.let { if (it == "drink" || it == "drinks" || it == "standard") "standard" else if (weight) units.weightUnit else it }
     return "${e.kind.replaceFirstChar { it.uppercase() }} · $amount $unit"
 }
 
@@ -354,6 +359,7 @@ internal fun journalName(e: JournalEntry): String? = e.name?.takeIf { it.isNotEm
 internal fun moments(data: TodayData, nav: TodayNav): List<Moment> {
     val c = LocalMetricColors.current
     val zone = data.curves.window.zone // the day's own clock (D31)
+    val units = LocalUnits.current
     return buildList {
         data.night?.let { n ->
             val asleep = data.sleepTstMin?.let { hm(it) + " asleep · " } ?: ""
@@ -363,7 +369,7 @@ internal fun moments(data: TodayData, nav: TodayNav): List<Moment> {
         data.journal.forEach { e ->
             val ts = e.ts.toEpochMilli()
             add(Moment(ts, clockOf(ts, zone), journalIcon(e.kind, e.name), journalTone(e.kind), journalName(e) ?: e.kind.replaceFirstChar { it.uppercase() },
-                journalHeadline(e), null, nav.journal))
+                journalHeadline(e, units), null, nav.journal))
         }
         data.stress?.let { s ->
             add(Moment(s.maxAt, clockOf(s.maxAt, zone), Icons.Rounded.Psychology, c.stressTone, "Stress peak", "Highest of the day",

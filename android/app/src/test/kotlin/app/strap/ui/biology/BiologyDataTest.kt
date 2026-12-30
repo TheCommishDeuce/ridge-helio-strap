@@ -1,5 +1,6 @@
 package app.strap.ui.biology
 
+import app.strap.ui.settings.Units
 import strap.science.BioAge.Term
 import java.time.LocalDate
 import kotlin.test.Test
@@ -36,6 +37,15 @@ class BiologyDataTest {
         assertEquals(listOf(80.5, 80.0, 79.4), s.course)
         assertNull(weightSignal(listOf(today to 79.4))!!.change)
         assertNull(weightSignal(emptyList()))
+    }
+
+    @Test
+    fun `weight in pounds adds up in pounds`() {
+        val s = weightSignal(listOf(today to 79.4, today.minusDays(95) to 80.5), Units.IMPERIAL)!!
+        assertEquals("175.0 lb", s.withUnit(s.now))
+        assertEquals(-2.5, s.change!!, 1e-9) // 175.0 against 177.5
+        assertEquals("2.5 lb", s.withUnit(-s.change!!))
+        assertTrue(!s.steady)
     }
 
     @Test

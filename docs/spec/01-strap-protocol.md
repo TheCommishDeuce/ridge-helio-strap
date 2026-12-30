@@ -63,6 +63,15 @@ Huami base UUID suffix `-0000-3512-2118-0009af100700`.
 Also physically present but unused: `0001 0002 0006 0023 0024 0025 1531 1532`, `2a38`,
 `fedd`, `fede`. Services: `1800 1801 180a fee0 1530 180d fee1 180f`.
 
+Seen by aamikus on another Helio Strap ([write-up][aamikus]; not tried by us, not used):
+- `2A37` carries no RR intervals: every frame was flags `00`, 2 bytes (firmware 3.3.10.3, sitting).
+- `0001`/`0002` stream raw sensor data (3.27.0.1). After authenticating, writing `01 03 19`,
+  `01 03 00 00 00 19` and `02` to `0001`, with response, makes `0002` send the accelerometer
+  (type 0, 25 Hz) and an optical signal (type 1, u32, 25 or 50 Hz) until the strap ends it after
+  60 s with `10 02 07`; `03` stops it earlier.
+
+[aamikus]: https://github.com/aamikus/helio-strap-protocol/blob/main/FINDINGS.md
+
 **Connect sequence (order matters):** connect (20 s timeout, autoConnect=false) →
 request **MTU 247** (best-effort; chunk size depends on it, so request before first
 write) → discover → subscribe `0017` → handshake → subscribe `0004` + `0005`.
@@ -338,6 +347,25 @@ app → 0004  [0x03, 0x09]     ← 0x09 = ACK and KEEP data on the strap. Never 
   used to stop there, and 29 workouts recorded since never reached the phone (found
   2026-11-09). A round that brings nothing newer now steps `since` on by 5 min, up to 40
   times, until the strap moves on. The start reply's date for a summary is its start in UTC.
+- **Sharing the link.** Two apps on one phone share its one link to the strap, and each gets the
+  replies to both ([aamikus][aamikus] on iOS, heliolytics-app on Android; public issue #7). The
+  strap runs one exchange at a time: a start during another gets status `0x05`, an ack closes
+  whichever is open, and a start reply does not name its type. So the Zepp app's data could be
+  stored as ours. Ridge (`FetchJob`):
+  - takes a start reply, data or an end only while its own is due;
+  - one start gets one reply: a second one during a round means either could be the other app's,
+    so the round is thrown away and asked again;
+  - on status `0x05` waits 2 s and asks again, 5 times a type, then ends the sync as `Busy`. An
+    exchange that was opened meanwhile and that nobody took up is acked (keep) first, since it
+    may be ours and would refuse every later start;
+  - asks a round again when its size is not whole records or a sample lies more than 2 days
+    outside the window (before `since`, or ahead of the clock). What stays odd after two more
+    tries is taken as the strap's own, without the impossible times.
+
+  A stored time more than 2 days ahead of the clock is never a watermark: one such sample used
+  to end its stream for good. Tested against a simulated second app only, not on a strap.
+- **Other acks.** The Zepp app closes its rounds with `03 01`, which did not delete anything
+  either: the strap served the same history again (aamikus, 3.27.0.1). Ridge stays with `03 09`.
 - **Probe** mode: send start, read `expected`, ack-abort (1.5 s timeout) — used to
   discover codes.
 - Timeouts: 30 s per type (150 s for workouts). On failure, keep samples from completed
@@ -388,8 +416,11 @@ HR out of holes.
 | `0x48` | sleep sessions | 594 B | §7.1 | header valid |
 | `0x05` | workout summaries | protobuf | §7.2 | start ≥ 1e9 |
 
-⚠ The HRV value is treated downstream as nightly RMSSD. That is an assumption carried
-from the old system, not something the byte format proves.
+The `0x49` value is RMSSD in ms, rounded down, one per rest window of about a minute: the strap's
+own firmware log prints the full figure at the same second as each record ([aamikus][aamikus],
+585 of 585 on 3.27.0.1). Firmware 3.3.10.3 never went below 20, so a 20 there means "20 or less".
+The Zepp app's nightly HRV is the rounded mean of these values inside the sleep window (14 of 14
+nights), as ours is a mean over it (spec/02).
 
 ### 7.1 Sleep record (0x48, 594 B, fixed-size aligned)
 
@@ -468,10 +499,16 @@ plausible SDNN in ms with the tz byte in quarter hours, and `0x4a` arrived as ex
 `odiRefined` and `odiScore` are unverified.
 
 Still undecoded, layouts per OpenStrap: `0x27` (OSA events: 485 B `sec, spo2Drop u8,
-spo2[240], hr[240]`; our "floats" were a misreading), `0x3b` (sport effect, protobuf),
+spo2[240], hr[240]`; ⚠ the times are real, but the drop byte is always 128 and the two traces
+do not match SpO₂ or heart rate on aamikus' strap, so do not show or store them), `0x3b` (sport effect, protobuf),
 `0x06` (per-second workout detail, tag-length-value nodes; tag 8 HR, 9 SpO₂), `0x46` (recovery HR
 after a workout), `0x56` (rest HR with baseline). OpenStrap also reads the strap's own
 Readiness on channel module `0x0049`.
+
+Per-second heart rate, from [aamikus][aamikus] (3.27.0.1), not fetched by Ridge: `0x57`, about 52.5 h
+back, and `0x55`, the same values as plain `sec u32 · bpm u8`, about 5.1 days back. Two more to
+leave alone: `0x07` is a 20,969,472 B firmware text log, and `0x2c` names every device that
+connected; both are private data.
 
 ---
 

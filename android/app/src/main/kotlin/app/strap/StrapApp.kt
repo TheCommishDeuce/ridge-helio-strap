@@ -37,6 +37,7 @@ class StrapApp : Application() {
     val dawarich: Dawarich by lazy { Dawarich(vault) }
     val weather: app.strap.integrations.Weather by lazy { app.strap.integrations.Weather(this) }
     val visibility: app.strap.ui.settings.Visibility by lazy { app.strap.ui.settings.Visibility(this) }
+    val unitChoice: app.strap.ui.settings.UnitChoice by lazy { app.strap.ui.settings.UnitChoice(this) }
 
     /** Ridge's days written to Health Connect (D45), when turned on in Settings. */
     val healthConnect: HealthConnect by lazy { HealthConnect(this, store, science, owner) }

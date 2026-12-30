@@ -22,8 +22,8 @@ import java.time.ZoneId
 
 /**
  * Keeps the widgets current (D39). They change only when their numbers can: after every derive
- * (which follows every sync), when a sync starts or ends (the "Syncing" line), at midnight (a new
- * day), and when the last sync turns [STALE_AFTER] old. Never on a system timer.
+ * (which follows every sync), when a sync starts or ends (the "Syncing" line), when the units
+ * change, at midnight (a new day), and when the last sync turns [STALE_AFTER] old. Never on a system timer.
  */
 object WidgetUpdater {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -31,7 +31,7 @@ object WidgetUpdater {
     /** Watches the science and the sync for as long as the process lives; started by the app. */
     fun watch(app: StrapApp) {
         val syncing = app.syncRunner.state.map { it is SyncState.Connecting || it is SyncState.Running }.distinctUntilChanged()
-        scope.launch { combine(app.science.version, syncing) { v, s -> v to s }.collect { refresh(app) } }
+        scope.launch { combine(app.science.version, syncing, app.unitChoice.units) { v, s, u -> Triple(v, s, u) }.collect { refresh(app) } }
     }
 
     suspend fun refresh(context: Context) {

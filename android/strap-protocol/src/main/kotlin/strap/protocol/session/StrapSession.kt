@@ -6,7 +6,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import strap.protocol.Gatt
@@ -26,6 +30,7 @@ import strap.protocol.auth.HandshakeFailure
 import strap.protocol.crypto.B163
 import strap.protocol.fetch.FetchFailure
 import strap.protocol.fetch.FetchJob
+import strap.protocol.fetch.FetchOutput
 import strap.protocol.fetch.FetchResult
 import strap.protocol.model.DailyTotals
 import strap.protocol.parse.AlarmWrite
@@ -43,6 +48,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toKotlinDuration
 
 /**
  * An authenticated conversation with the strap over an open [StrapLink] (spec/01 §3–§6).
@@ -184,6 +190,7 @@ public class StrapSession private constructor(
 
     private suspend fun runJob(job: FetchJob): FetchResult = coroutineScope {
         val done = CompletableDeferred<FetchResult>()
+        val turn = Mutex() // the job is stepped by the notifications and, after a wait, by the timer
         suspend fun send(writes: List<ByteArray>) {
             try {
                 for (w in writes) link.writeControl(w)
@@ -192,19 +199,29 @@ public class StrapSession private constructor(
                 job.fail(FetchFailure.WriteFailed).result?.let(done::complete)
             }
         }
-        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+        suspend fun step(next: () -> FetchOutput) {
+            val out = turn.withLock { next() }
+            send(out.writes)
+            out.result?.let(done::complete)
+            out.wait?.let { wait ->
+                log("fetch 0x%02x: another app is using the strap, asking again in %d s".format(job.code, wait.seconds))
+                launch {
+                    delay(wait.toKotlinDuration())
+                    step(job::resume)
+                }
+            }
+        }
+        launch(start = CoroutineStart.UNDISPATCHED) {
             link.notifications.collect { n ->
-                val out = when (n.channel) {
-                    Channel.CONTROL -> job.onControl(n.bytes)
-                    Channel.DATA -> null.also { job.onData(n.bytes) }
-                    Channel.CHUNKED -> null
-                } ?: return@collect
-                send(out.writes)
-                out.result?.let(done::complete)
+                when (n.channel) {
+                    Channel.CONTROL -> step { job.onControl(n.bytes) }
+                    Channel.DATA -> turn.withLock { job.onData(n.bytes) }
+                    Channel.CHUNKED -> Unit
+                }
             }
         }
         send(job.start().writes)
-        done.await().also { collector.cancel() }
+        done.await().also { coroutineContext.cancelChildren() }
     }
 
     public fun close() {

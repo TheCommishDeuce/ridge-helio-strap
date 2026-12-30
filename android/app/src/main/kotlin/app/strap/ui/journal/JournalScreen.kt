@@ -40,6 +40,7 @@ import app.strap.ui.components.SectionTitle
 import app.strap.ui.components.Sparkline
 import app.strap.ui.components.Subtle
 import app.strap.ui.components.clockOf
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.theme.LocalMetricColors
 import app.strap.ui.theme.RidgeType
 import app.strap.ui.today.journalHeadline
@@ -62,6 +63,7 @@ fun JournalScreen(api: Reader, owner: Owner, onChanged: suspend (Instant) -> Uni
     var weights by remember { mutableStateOf<List<WeightEntry>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
     var weightDialog by remember { mutableStateOf(false) }
+    val units = LocalUnits.current
     val scope = rememberCoroutineScope()
     val snack = LocalSnackbar.current
     val today = LocalDate.now()
@@ -106,7 +108,7 @@ fun JournalScreen(api: Reader, owner: Owner, onChanged: suspend (Instant) -> Uni
                         Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             IconCircle(journalIcon(e.kind, e.name), tone.container, tone.accent, size = 36.dp, iconSize = 18.dp)
                             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                Text(journalHeadline(e), style = RidgeType.rowTitle)
+                                Text(journalHeadline(e, units), style = RidgeType.rowTitle)
                                 Subtle(if (e.kind == "status") "for the day" else listOfNotNull(journalName(e), clockOf(e.ts.toEpochMilli())).joinToString(" · "), style = RidgeType.body)
                             }
                             IconButton(onClick = { delete(e) }) { Icon(Icons.Outlined.Delete, "Delete", tint = muted) }
@@ -120,16 +122,16 @@ fun JournalScreen(api: Reader, owner: Owner, onChanged: suspend (Instant) -> Uni
             item {
                 val last = weights.last()
                 val first = weights.first()
-                val change = last.kg - first.kg
+                val change = units.weight((last.kg - first.kg).toDouble())
                 RidgeCard(spacing = 12.dp) {
                     CardHeader("Weight", "${weights.size} weigh-ins", icon = Icons.Rounded.MonitorWeight, tone = c.strainTone)
-                    CardValue("%.1f".format(last.kg), "kg",
-                        Note("%s%.1f kg since %s".format(if (change >= 0) "+" else "−", kotlin.math.abs(change), first.ts.atZone(zone).format(DateTimeFormatter.ofPattern("d MMM"))), muted))
+                    CardValue("%.1f".format(units.weight(last.kg.toDouble())), units.weightUnit,
+                        Note("%s%.1f %s since %s".format(if (change >= 0) "+" else "−", kotlin.math.abs(change), units.weightUnit, first.ts.atZone(zone).format(DateTimeFormatter.ofPattern("d MMM"))), muted))
                     Sparkline(weights.map { it.kg.toDouble() }, c.strain)
                     weights.takeLast(4).reversed().forEach { w ->
                         Row(Modifier.fillMaxWidth()) {
                             Subtle(w.ts.atZone(zone).format(DateTimeFormatter.ofPattern("EEE d MMM")), Modifier.weight(1f), RidgeType.body)
-                            Text("%.1f kg".format(w.kg), style = RidgeType.label)
+                            Text("%.1f %s".format(units.weight(w.kg.toDouble()), units.weightUnit), style = RidgeType.label)
                         }
                     }
                 }

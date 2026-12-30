@@ -9,6 +9,7 @@ import app.strap.integrations.GymSession
 import app.strap.integrations.OpenGymFormat
 import org.json.JSONArray
 import org.json.JSONObject
+import strap.protocol.fetch.FetchJob
 import strap.protocol.model.Metric
 import strap.protocol.sync.SyncResult
 import strap.protocol.sync.SyncWindow
@@ -239,11 +240,16 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
     fun derivedThrough(): LocalDate? = readableDatabase.rawQuery("SELECT MAX(day) FROM derived", null)
         .use { if (it.moveToFirst() && !it.isNull(0)) LocalDate.ofEpochDay(it.getLong(0)) else null }
 
-    /** Where the next sync resumes: newest held timestamp per stream, the one-shot flags, and capped fetches' cursors. */
-    fun window(): SyncWindow {
+    /**
+     * Where the next sync resumes: newest held timestamp per stream, the one-shot flags, and capped
+     * fetches' cursors. A time ahead of the clock is no place to resume from: until 0.12.0 another
+     * app's reply, read as the wrong type, could store one, and the stream was never fetched again.
+     */
+    fun window(now: Instant = Instant.now()): SyncWindow {
         val db = readableDatabase
         val last = mutableMapOf<Metric, Instant>()
-        db.rawQuery("SELECT metric, MAX(ts) FROM samples GROUP BY metric", null).use { c ->
+        val latest = now.plus(FetchJob.TIME_MARGIN).toEpochMilli()
+        db.rawQuery("SELECT metric, MAX(ts) FROM samples WHERE ts <= $latest GROUP BY metric", null).use { c ->
             while (c.moveToNext()) {
                 val metric = Metric.entries.firstOrNull { it.wireName == c.getString(0) } ?: continue
                 last[metric] = Instant.ofEpochMilli(c.getLong(1))
@@ -251,8 +257,8 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "strap.db", null,
         }
         return SyncWindow(
             lastSampleAt = last,
-            lastSleepStart = maxInstant(db, "SELECT MAX(record_ts) FROM sleep_sessions"),
-            lastWorkoutStart = maxInstant(db, "SELECT MAX(start) FROM workouts"),
+            lastSleepStart = maxInstant(db, "SELECT MAX(record_ts) FROM sleep_sessions WHERE record_ts <= $latest"),
+            lastWorkoutStart = maxInstant(db, "SELECT MAX(start) FROM workouts WHERE start <= $latest"),
             stressBackfillDone = meta(db, STRESS_BACKFILL) == "1",
             napBackfillDone = meta(db, NAP_BACKFILL) == "1",
             fetchCursors = db.rawQuery("SELECT key, value FROM meta WHERE key GLOB ?", arrayOf("$FETCH_CURSOR*")).use { c ->

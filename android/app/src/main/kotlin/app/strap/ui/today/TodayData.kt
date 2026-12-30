@@ -13,6 +13,7 @@ import strap.science.Breathing
 import strap.science.Card
 import strap.science.DailyNumber
 import strap.science.Derived
+import strap.science.IllnessCard
 import strap.science.IllnessCheck
 import strap.science.TimedValue
 import strap.science.Workout
@@ -133,7 +134,7 @@ data class TodayData(
     val stress: DayStats?,
     val stressNote: String?,
     val curves: DayCurves,
-    val illness: String?,
+    val illness: IllnessCard?,
     /** The night the active [illness] flag was raised on (a flag stays active two days); null without one. */
     val illnessNight: LocalDate?,
     /** Last night's illness check: each limb against the 14 nights before; null if it could not be read. */
@@ -245,7 +246,7 @@ suspend fun loadToday(api: Reader, day: LocalDate): TodayData = coroutineScope {
             stepsBySlice(series.series["steps"].orEmpty(), window.start),
             series.sleep.map { Span(it.start.toEpochMilli(), it.end.toEpochMilli()) },
         ),
-        illness = s.illness?.framing,
+        illness = s.illness,
         illnessNight = s.illness?.date,
         illnessCheck = check,
         load = loadRange(loadCall.await().associate { it.day to it.value }, day),

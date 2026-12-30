@@ -2,6 +2,8 @@ package app.strap.ui.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -26,6 +28,7 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import app.strap.StrapApp
+import app.strap.ui.settings.Units
 import app.strap.ui.shell.Tab
 import java.time.format.TextStyle as DayStyle
 
@@ -38,12 +41,16 @@ class StepsWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(setOf(SMALL, WIDE, LARGE))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = loadSnapshot(context.applicationContext as StrapApp)
-        provideContent { Content(snapshot) }
+        val app = context.applicationContext as StrapApp
+        val snapshot = loadSnapshot(app)
+        provideContent {
+            val units by app.unitChoice.units.collectAsState()
+            Content(snapshot, units)
+        }
     }
 
     @Composable
-    private fun Content(s: WidgetSnapshot) {
+    private fun Content(s: WidgetSnapshot, units: Units) {
         val context = LocalContext.current
         val size = LocalSize.current
         val wide = size.width >= WIDE.width
@@ -59,7 +66,7 @@ class StepsWidget : GlanceAppWidget() {
                         Label(if (steps != null && steps >= STEPS_GOAL) "Goal met" else "of %,d".format(STEPS_GOAL))
                     }
                     if (wide) Column(GlanceModifier.padding(start = 12.dp), horizontalAlignment = Alignment.End) {
-                        Figure(s.distanceM?.let { "%.1f km".format(it / 1000) } ?: "—", WidgetColors.text, 17.sp)
+                        Figure(s.distanceM?.let(units::distance) ?: "—", WidgetColors.text, 17.sp)
                         // The count is the strap's as of the last sync; say when that was unless the top row already does.
                         Label(if (s.line is StrapLine.Stale) "distance" else syncedWords(s.lastSync).replace("Synced", "as of"))
                     }

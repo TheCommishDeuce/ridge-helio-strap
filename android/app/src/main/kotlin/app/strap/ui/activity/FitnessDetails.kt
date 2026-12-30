@@ -74,6 +74,7 @@ import app.strap.ui.components.clockOf
 import app.strap.ui.components.duration
 import app.strap.ui.components.hm
 import app.strap.ui.components.tinted
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.theme.LocalMetricColors
 import app.strap.ui.theme.LocalRidgeColors
 import app.strap.ui.theme.RidgeType
@@ -287,7 +288,8 @@ fun WorkoutScreen(api: Reader, start: Instant, actions: SessionActions? = null, 
         }
     }
     // Records compare with a year of the same kind of workout, each with its heart rate: read after the page is up.
-    LaunchedEffect(workout, detail) { workout?.let { records = workoutPlacings(api, it, detail) } }
+    val units = LocalUnits.current
+    LaunchedEffect(workout, detail, units) { workout?.let { records = workoutPlacings(api, it, detail, units) } }
     val w = workout ?: return Loading(error)
     if (editing && actions != null) SessionSheet(SessionEdit.Edit(w), onDismiss = { editing = false }, heartRate = actions.heartRate) { sport, from, to ->
         editing = false
@@ -340,7 +342,7 @@ fun WorkoutScreen(api: Reader, start: Instant, actions: SessionActions? = null, 
                 val avgHr = w.avgHr ?: d?.hr?.takeIf { it.isNotEmpty() }?.map { it.value }?.average()?.roundToInt()
                 val maxHr = w.maxHr ?: d?.hr?.maxOfOrNull { it.value }?.roundToInt()
                 CardFoot(listOf("Duration" to duration(w.durationS / 60.0), "Avg HR" to (avgHr?.let { "$it bpm" } ?: "—"), "Max HR" to (maxHr?.let { "$it bpm" } ?: "—")))
-                CardFoot(listOf("Calories" to (workoutKcal(w) ?: "—"), "Distance" to (w.distanceM?.let { "%.1f km".format(it / 1000) } ?: "—"),
+                CardFoot(listOf("Calories" to (workoutKcal(w) ?: "—"), "Distance" to (w.distanceM?.let { units.distance(it.toDouble()) } ?: "—"),
                     "Load" to (d?.let { "+${it.trimp.roundToInt()}" } ?: "—")))
                 if (w.calories == null && w.estKcal != null) {
                     Subtle("Calories estimated from heart rate. The day's calories count these minutes from your movement.", style = RidgeType.caption)

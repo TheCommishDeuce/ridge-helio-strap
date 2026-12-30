@@ -3,6 +3,7 @@ package app.strap.ui.biology
 import app.strap.api.Reader
 import app.strap.integrations.Covering
 import app.strap.sync.Owner
+import app.strap.ui.settings.Units
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -66,6 +67,8 @@ internal class Signal(
     val course: List<Double>,
     /** The daily rows its chart opens on; null for weight. */
     val daily: Map<LocalDate, Double>?,
+    /** What the figures are in: the [kind]'s own unit, or the weight's as shown. */
+    val unit: String = kind.unit,
 ) {
     /** [steady]: a change under this share of the usual is none. [higherBetter]: null when neither way is. */
     enum class Kind(val label: String, val unit: String, val decimals: Int, val steady: Double, val higherBetter: Boolean?, val metric: String?) {
@@ -76,8 +79,9 @@ internal class Signal(
         SPO2("Blood oxygen asleep", "%", 0, 0.01, true, "spo2_overnight");
 
         fun format(v: Double) = "%.${decimals}f".format(java.util.Locale.ROOT, v)
-        fun withUnit(v: Double) = if (unit.isEmpty()) format(v) else "${format(v)} $unit"
     }
+
+    fun withUnit(v: Double) = if (unit.isEmpty()) kind.format(v) else "${kind.format(v)} $unit"
 
     /** Between the figures as shown, so the row adds up. */
     val change: Double? get() = usual?.let { kind.format(now).toDouble() - kind.format(it).toDouble() }
@@ -96,15 +100,15 @@ internal fun signal(kind: Signal.Kind, rows: Map<LocalDate, Double>, today: Loca
     return Signal(kind, now.average(), before.takeIf { it.size >= 14 }?.average(), null, weeks.values.map { w -> w.map { it.value }.average() }, rows)
 }
 
-/** The last weigh-in against the one about three months before it (the first, when there is no older one). */
-internal fun weightSignal(weights: List<Pair<LocalDate, Double>>): Signal? {
-    val sorted = weights.sortedBy { it.first }
+/** The last weigh-in, in [units], against the one about three months before it (the first, when there is no older one). */
+internal fun weightSignal(weights: List<Pair<LocalDate, Double>>, units: Units = Units.METRIC): Signal? {
+    val sorted = weights.sortedBy { it.first }.map { (day, kg) -> day to units.weight(kg) }
     val (day, now) = sorted.lastOrNull() ?: return null
     val then = sorted.lastOrNull { it.first <= day.minusDays(SIGNAL_USUAL_DAYS) } ?: sorted.first().takeIf { it.first < day }
-    return Signal(Signal.Kind.WEIGHT, now, then?.second, then?.first, sorted.filter { then == null || it.first >= then.first }.map { it.second }, null)
+    return Signal(Signal.Kind.WEIGHT, now, then?.second, then?.first, sorted.filter { then == null || it.first >= then.first }.map { it.second }, null, units.weightUnit)
 }
 
-internal suspend fun loadBiology(api: Reader, owner: Owner, today: LocalDate): BiologyData {
+internal suspend fun loadBiology(api: Reader, owner: Owner, today: LocalDate, units: Units): BiologyData {
     val profile = owner.profile()
     val zone = ZoneId.systemDefault()
     val from = today.minusDays(maxOf(BioAge.WINDOW_DAYS, SHEET_WEEKS * 7L))
@@ -136,7 +140,7 @@ internal suspend fun loadBiology(api: Reader, owner: Owner, today: LocalDate): B
         strength = strength.filter { s -> s.start.atZone(zone).toLocalDate().let { it >= recentFrom } },
         signals = Signal.Kind.entries.mapNotNull { k ->
             if (k.metric != null) signal(k, values(k.metric), today)
-            else weightSignal(owner.weights().map { it.ts.atZone(zone).toLocalDate() to it.kg.toDouble() })
+            else weightSignal(owner.weights().map { it.ts.atZone(zone).toLocalDate() to it.kg.toDouble() }, units)
         },
     )
 }

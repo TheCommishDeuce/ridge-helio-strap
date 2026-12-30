@@ -41,6 +41,7 @@ import app.strap.ui.components.duration
 import app.strap.ui.components.RidgeCard
 import app.strap.ui.components.Sparkline
 import app.strap.ui.components.Subtle
+import app.strap.ui.settings.Units
 import app.strap.ui.theme.LocalRidgeColors
 import app.strap.ui.theme.RidgeType
 import kotlinx.coroutines.sync.Mutex
@@ -111,7 +112,7 @@ private fun dayOf(i: Instant): LocalDate = i.atZone(ZoneId.systemDefault()).toLo
 private fun z45(d: WorkoutDetail?): Double? = d?.zoneMinutes?.let { (it.getOrNull(4) ?: 0) + (it.getOrNull(5) ?: 0) }?.toDouble()
 
 /** A strap workout against the same kind of workout in the past year: strain, zones 4–5, duration and distance. */
-suspend fun workoutPlacings(api: Reader, w: Workout, detail: WorkoutDetail?): List<Placing> {
+suspend fun workoutPlacings(api: Reader, w: Workout, detail: WorkoutDetail?, units: Units): List<Placing> {
     val kind = Sports.kind(w.sport)
     val day = dayOf(w.start)
     val others = api.workouts(day.minusDays(Ranking.YEAR_DAYS), maxOf(day, LocalDate.now()))
@@ -124,7 +125,7 @@ suspend fun workoutPlacings(api: Reader, w: Workout, detail: WorkoutDetail?): Li
         Triple("Strain", { p: Pair<Workout, WorkoutDetail?> -> p.second?.strain }, { v: Double -> "%.1f".format(v) }),
         Triple("Zones 4–5", { p: Pair<Workout, WorkoutDetail?> -> z45(p.second) }, { v: Double -> "${v.roundToInt()} min" }),
         Triple("Duration", { p: Pair<Workout, WorkoutDetail?> -> p.first.durationS.toDouble() }, { v: Double -> duration(v / 60) }),
-        Triple("Distance", { p: Pair<Workout, WorkoutDetail?> -> p.first.distanceM?.toDouble() }, { v: Double -> km(v.roundToInt()) }),
+        Triple("Distance", { p: Pair<Workout, WorkoutDetail?> -> p.first.distanceM?.toDouble() }, { v: Double -> units.shortDistance(v.roundToInt()) }),
     ))
 }
 
@@ -132,13 +133,13 @@ suspend fun workoutPlacings(api: Reader, w: Workout, detail: WorkoutDetail?): Li
  * A Dawarich walk, run or ride against the past year's of the same mode: distance and time,
  * Dawarich's whole-track figures for every track alike (the cut ones need each track's fixes).
  */
-suspend fun trackPlacings(api: Reader, t: Track): List<Placing> {
+suspend fun trackPlacings(api: Reader, t: Track, units: Units): List<Placing> {
     val day = dayOf(t.start)
     val all = try { api.trackHistory(day.minusDays(Ranking.YEAR_DAYS), maxOf(day, LocalDate.now())) } catch (_: ApiException) { return emptyList() }
     val self = all.firstOrNull { it.id == t.id || (it.start <= t.start && it.end >= t.end) } ?: return emptyList()
     val others = all.filter { it !== self && it.moved == self.moved }
     return Ranking.placings(self, others, listOf(
-        Triple("Distance", { x: Track -> x.distanceM?.toDouble() }, { v: Double -> km(v.roundToInt()) }),
+        Triple("Distance", { x: Track -> x.distanceM?.toDouble() }, { v: Double -> units.shortDistance(v.roundToInt()) }),
         Triple("Time", { x: Track -> x.durationS.toDouble() }, { v: Double -> duration(v / 60) }),
     ))
 }

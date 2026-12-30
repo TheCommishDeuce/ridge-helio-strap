@@ -42,7 +42,7 @@ history.
 - **Biology and Journal**: biological age from your habits over six months, where the last 4 weeks
   are taking it and which habit has most to gain; and a log for caffeine, alcohol and weight.
 - **Your choice of what you see**: hide Today's cards or single metrics; see where each number
-  comes from.
+  comes from; metric or imperial units.
 - **Strap**: battery, the strap's own alarms, and its heart-rate, sleep, stress, SpO₂ and
   workout-detection settings, each written to the strap and read back.
 - **Integrations, all optional** (Settings → Integrations):

@@ -20,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.ShowChart
+import app.strap.ui.settings.LocalUnits
+import app.strap.ui.settings.text
 import app.strap.ui.theme.MetricTone
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.fillMaxSize
@@ -113,7 +115,7 @@ fun RecoveryContent(api: Reader, data: TodayData, onSelectDay: (LocalDate) -> Un
             }
         }
         if (shown.metric(app.strap.ui.settings.Metric.ENERGY)) item { EnergyCard(data) }
-        item { IllnessCard(data.illness, data.illnessNight, data.day, data.illnessCheck) }
+        item { IllnessCard(data.illness?.text(LocalUnits.current), data.illnessNight, data.day, data.illnessCheck) }
         item { SectionTitle("This week", trailing = { data.recoveryWeekTo(data.stripEnd)?.let { Subtle("average ${it.roundToInt()}%", style = RidgeType.caption) } }) }
         item { WeekBars(data, onSelectDay) }
         item {
@@ -155,6 +157,7 @@ private fun IllnessCard(flag: String?, night: LocalDate?, day: LocalDate, check:
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val building = check != null && (check.rrDelta == null || check.tempDelta == null)
     val today = night == null || night == day
+    val units = LocalUnits.current
     RidgeCard(spacing = 10.dp) {
         CardHeader("Illness check", if (flag != null) flagNight(night, day) else if (building) "${check?.nights} of ${check?.needed} nights" else "last night",
             icon = Icons.Rounded.Thermostat, tone = if (flag != null) c.heartTone else c.recoveryTone)
@@ -171,8 +174,8 @@ private fun IllnessCard(flag: String?, night: LocalDate?, day: LocalDate, check:
                 if (flag != null && !today) Subtle("Last night, against the 14 nights before:", style = RidgeType.body)
                 CardFoot(listOf(
                     "Breathing" to "${signedFixed(check.rrDelta ?: 0.0, 1)} rpm",
-                    "Skin temp" to "${signedFixed(check.tempDelta ?: 0.0, 2)} °C",
-                    "Flags at" to "+2.0 / +0.5",
+                    "Skin temp" to "${signedFixed(units.temperatureChange(check.tempDelta ?: 0.0), 2)} ${units.degrees}",
+                    "Flags at" to "+2.0 / +${"%.1f".format(units.temperatureChange(0.5))}",
                 ))
             }
         }

@@ -41,6 +41,17 @@ public object ActivityParser {
     /** Bytes per minute of a round-relative stream, used by the pager's gap-skip. */
     internal fun activityRecordSize(length: Int): Int = if (length % 8 == 0) 8 else 4
 
+    /** Whether [size] bytes are whole records of [code]; true where the size says nothing (sleep can end in a part of one). */
+    internal fun wholeRecords(code: Int, size: Int): Boolean = when (code) {
+        FetchType.MANUAL_HR, FetchType.STRESS_MANUAL, FetchType.RESTING_HR, FetchType.MAX_HR, FetchType.HRV -> size % 6 == 0
+        FetchType.TEMPERATURE, FetchType.RESPIRATORY_RATE -> size % 8 == 0
+        FetchType.HRV_SDNN -> size % 9 == 0
+        FetchType.SPO2 -> size % 65 == 1
+        FetchType.SPO2_SLEEP -> size % 30 == 1
+        FetchType.ODI -> size % ODI_RECORD == 0
+        else -> true
+    }
+
     private fun at(start: Instant, minute: Int): Instant = start.plusMillis(minute * MINUTE_MS)
 
     private fun epoch(data: ByteArray, offset: Int): Instant = Instant.ofEpochSecond(Bytes.u32(data, offset))

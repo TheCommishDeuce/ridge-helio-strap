@@ -18,12 +18,14 @@ import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Watch
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,7 +55,7 @@ import java.time.format.DateTimeFormatter
 
 private const val SOURCE = "https://github.com/TheCommishDeuce/ridge-helio-strap"
 
-private data class Item(val icon: ImageVector, val title: String, val detail: String, val external: Boolean = false, val onClick: () -> Unit)
+private data class Item(val icon: ImageVector, val title: String, val detail: String, val external: Boolean = false, val checked: Boolean? = null, val onClick: () -> Unit)
 
 /** The gear (D27): what is set up, a way to change it, and the raw diagnostics only under Advanced. */
 @Composable
@@ -72,6 +74,7 @@ fun SettingsScreen(app: StrapApp, onChangeStrap: () -> Unit, onChangeServer: () 
     val scope = rememberCoroutineScope()
     val background = remember { app.background.prefs() }
     val profile = remember(sync) { app.owner.profile() }
+    val units = LocalUnits.current
     val weights = remember(sync) { app.owner.weights() }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
@@ -119,12 +122,15 @@ fun SettingsScreen(app: StrapApp, onChangeStrap: () -> Unit, onChangeServer: () 
             }, onClick = onHealthConnect),
         ))
         Section("You", listOf(
-            Item(Icons.Outlined.Person, "Profile", profileSummary(profile, weights), onClick = onProfile),
+            Item(Icons.Outlined.Person, "Profile", profileSummary(profile, weights, units), onClick = onProfile),
         ))
         val weather = remember { app.weather.settings() }
         Section("What you see", listOf(
             Item(Icons.Outlined.Visibility, "Sources and what you see", "Where each number comes from; hide cards and metrics", onClick = onSources),
             Item(Icons.Outlined.WbSunny, "Weather", if (weather.on) "On Today · ${weather.precision.label.lowercase()} location" else "Off", onClick = onWeather),
+            Item(Icons.Outlined.Straighten, "Imperial units", "Miles, feet, pounds and °F. What Ridge stores stays metric.", checked = units == Units.IMPERIAL) {
+                app.unitChoice.set(if (units == Units.IMPERIAL) Units.METRIC else Units.IMPERIAL)
+            },
         ))
         Section("About", listOf(
             Item(Icons.Outlined.Info, "Ridge ${BuildConfig.VERSION_NAME}", "Free software, AGPL-3.0. Source code and licences", external = true) { links.openUri(SOURCE) },
@@ -143,7 +149,8 @@ private fun Section(title: String, items: List<Item>) {
         ListRow(shape, item.title, item.detail, onClick = item.onClick,
             leading = { IconCircle(item.icon, scheme.secondaryContainer, scheme.onSecondaryContainer) },
             trailing = {
-                Icon(if (item.external) Icons.AutoMirrored.Rounded.OpenInNew else Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = scheme.onSurfaceVariant)
+                if (item.checked != null) Switch(item.checked, onCheckedChange = { item.onClick() })
+                else Icon(if (item.external) Icons.AutoMirrored.Rounded.OpenInNew else Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = scheme.onSurfaceVariant)
             })
     }
 }
@@ -162,11 +169,11 @@ private fun backupStatus(last: Instant?, waiting: Int): String {
 private const val STALE_BACKUP_DAYS = 3L
 
 /** The profile in one line, and the latest weight (logged in the Journal). */
-private fun profileSummary(p: strap.science.Profile?, weights: List<strap.science.WeightEntry>): String {
+private fun profileSummary(p: strap.science.Profile?, weights: List<strap.science.WeightEntry>, units: Units): String {
     val parts = buildList {
         p?.dob?.let { add("Born ${it.year}") }
-        p?.heightCm?.let { add("${it.toInt()} cm") }
-        weights.lastOrNull()?.let { add("%.1f kg on %s".format(it.kg, it.ts.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM")))) }
+        p?.heightCm?.let { add(units.height(it.toDouble())) }
+        weights.lastOrNull()?.let { add("%.1f %s on %s".format(units.weight(it.kg.toDouble()), units.weightUnit, it.ts.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM")))) }
     }
     val missing = listOfNotNull("date of birth".takeIf { p?.dob == null }, "sex".takeIf { p?.sex == null },
         "height".takeIf { p?.heightCm == null }, "activity".takeIf { p?.srpa == null })

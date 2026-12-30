@@ -103,8 +103,9 @@ fun WeatherScreen(app: StrapApp) {
                 trailing = { Switch(settings.on, onCheckedChange = { on -> if (on) choose(settings.precision) else apply(settings.copy(on = false)) }) })
         }
         Text("Location", style = RidgeType.label, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp))
+        val units = LocalUnits.current
         Grouped(Precision.entries) { p, shape ->
-            ListRow(shape, p.label, p.detail + if (granted.getValue(p)) "" else " · asks Android's permission",
+            ListRow(shape, p.label, p.detail(imperial = units == Units.IMPERIAL) + if (granted.getValue(p)) "" else " · asks Android's permission",
                 onClick = { choose(p) }, trailing = { RadioButton(settings.precision == p, onClick = { choose(p) }) })
         }
         RidgeCard(spacing = 6.dp) {
@@ -115,8 +116,8 @@ fun WeatherScreen(app: StrapApp) {
                 !settings.on -> Subtle("Off. Nothing about where you are is read or sent.")
                 w == null -> Subtle("No weather yet.")
                 else -> {
-                    Text(listOfNotNull(w.place, "${w.tempC.roundToInt()}° · ${w.kind.words}").joinToString(" · "), style = RidgeType.rowTitle)
-                    Subtle("High ${w.highC.roundToInt()}°, low ${w.lowC.roundToInt()}° · fetched " +
+                    Text(listOfNotNull(w.place, "${units.temperature(w.tempC).roundToInt()}° · ${w.kind.words}").joinToString(" · "), style = RidgeType.rowTitle)
+                    Subtle("High ${units.temperature(w.highC).roundToInt()}°, low ${units.temperature(w.lowC).roundToInt()}° · fetched " +
                         w.at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm")))
                 }
             }

@@ -61,6 +61,7 @@ import app.strap.ui.components.RangeChart
 import app.strap.ui.components.Span
 import app.strap.ui.components.changeNote
 import app.strap.ui.components.clockOf
+import app.strap.ui.settings.LocalUnits
 import app.strap.ui.theme.LocalRidgeColors
 import app.strap.ui.theme.MetricTone
 import app.strap.ui.theme.RidgeType
@@ -231,7 +232,7 @@ private fun describe(metric: DetailMetric, l: Loaded, day: LocalDate): Pair<Head
             val busiest = l.hours.maxByOrNull { it.value }?.key
             Headline(if (today) "Total today" else "Total", "%,d".format(total.roundToInt()),
                 busiest?.let { "Busiest hour %02d:00 – %02d:00".format(it, it + 1) } ?: "") to listOf(
-                Stat("Distance", steps.distanceM.shown?.let { "%.1f km".format(it.value / 1000) } ?: "—"),
+                Stat("Distance", steps.distanceM.shown?.let { LocalUnits.current.distance(it.value) } ?: "—"),
                 Stat("Active kcal", steps.activeCalories.shown?.value?.roundToInt()?.toString() ?: "—"),
                 Stat("Hours with steps", l.hours.count { it.value > 0 }.toString()),
             )

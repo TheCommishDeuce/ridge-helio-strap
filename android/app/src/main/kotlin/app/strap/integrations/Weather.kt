@@ -31,9 +31,11 @@ import kotlin.coroutines.resume
 import kotlin.math.roundToLong
 
 /** How exactly Ridge may know where the phone is (D52): each has its own Android permission. */
-enum class Precision(val label: String, val permission: String, val step: Double, val detail: String) {
-    APPROXIMATE("Approximate", Manifest.permission.ACCESS_COARSE_LOCATION, 0.1, "City-level; rounded to about 10 km before it leaves the phone"),
-    PRECISE("Precise", Manifest.permission.ACCESS_FINE_LOCATION, 0.01, "Your exact location; rounded to about 1 km before it leaves the phone"),
+enum class Precision(val label: String, val permission: String, val step: Double, private val what: String, private val km: String, private val miles: String) {
+    APPROXIMATE("Approximate", Manifest.permission.ACCESS_COARSE_LOCATION, 0.1, "City-level", "10 km", "6 miles"),
+    PRECISE("Precise", Manifest.permission.ACCESS_FINE_LOCATION, 0.01, "Your exact location", "1 km", "half a mile");
+
+    fun detail(imperial: Boolean): String = "$what; rounded to about ${if (imperial) miles else km} before it leaves the phone"
 }
 
 data class WeatherSettings(val on: Boolean = false, val precision: Precision = Precision.APPROXIMATE)

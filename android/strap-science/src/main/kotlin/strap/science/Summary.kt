@@ -238,10 +238,11 @@ private fun fixed(x: Double, digits: Int): String = BigDecimal(x).setScale(digit
 /** "+0.3" or "−0.2": a limb's change keeps its own sign (a limb under its baseline used to print "+-0.2"). */
 private fun signedFixed(x: Double, digits: Int): String = fixed(x, digits).let { if (it.startsWith("-")) "−" + it.drop(1) else "+$it" }
 
-internal fun illnessFraming(rrDelta: Double?, tempDelta: Double?, sustained: Boolean): String {
+/** The illness flag's sentence; [tempDelta] is in [degrees], for an app that shows °F. */
+public fun illnessFraming(rrDelta: Double?, tempDelta: Double?, sustained: Boolean, degrees: String = "°C"): String {
     val parts = listOfNotNull(
         rrDelta?.let { "breathing rate ${signedFixed(it, 1)} bpm vs your 14-day baseline" },
-        tempDelta?.let { "skin temperature ${signedFixed(it, 2)}°C" },
+        tempDelta?.let { "skin temperature ${signedFixed(it, 2)}$degrees" },
     )
     val joined = parts.joinToString("; ")
     val suffix = if (sustained) " — sustained across two nights, the Smarr 2020 / Quer 2021 pattern" else ""
