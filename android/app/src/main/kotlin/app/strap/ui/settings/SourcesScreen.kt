@@ -63,6 +63,7 @@ fun SourcesScreen(app: StrapApp, onWeather: () -> Unit) {
         ))),
         Source("Recovery, strain, Energy, calories, VO₂max, biological age", "Worked out on this phone", Info("What Ridge works out", listOf(
             "Every derived number comes from the strap's readings, your profile and your journal, worked out on this phone. The backup server only keeps a copy.",
+            "Biological age counts strength training from your openGym sessions too, when it is connected, beside the strap's strength and core workouts.",
         ))),
         Source("Weight, caffeine, alcohol, day status", "You", Info("Your journal", listOf(
             "What you log in the journal or with quick log. Weight changes calories and VO₂max from that day on.",

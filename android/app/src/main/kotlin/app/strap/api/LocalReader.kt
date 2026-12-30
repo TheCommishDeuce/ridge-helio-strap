@@ -99,8 +99,10 @@ class LocalReader(
         openGym.pullIfOlder()
     }
 
-    override suspend fun gymSessions(from: LocalDate, to: LocalDate): List<GymSession> =
-        over(from, to) { s -> store.gymSessions(s.zones.bounds(from).first, s.zones.bounds(to).second).sortedByDescending { it.start } }
+    override suspend fun gymSessions(from: LocalDate, to: LocalDate): List<GymSession> {
+        val z = zones()
+        return withContext(Dispatchers.IO) { store.gymSessions(z.bounds(from).first, z.bounds(to).second).sortedByDescending { it.start } }
+    }
 
     override suspend fun gymSession(id: String): GymSession? = withContext(Dispatchers.IO) { store.gymSession(id) }
 

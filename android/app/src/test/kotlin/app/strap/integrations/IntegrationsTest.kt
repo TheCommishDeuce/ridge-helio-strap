@@ -95,6 +95,33 @@ class IntegrationsTest : PhoneTest() {
     }
 
     @Test
+    fun `strength minutes are the openGym sessions without their cardio, plus the strap's own outside them`() {
+        val sessions = OpenGymFormat.parse(JSONObject(openGymState)).first
+        assertEquals(38.0, sessions[0].strengthMin, 1e-9) // 50 minutes, 12 of them on the sled
+        assertEquals(60.0, sessions[1].strengthMin, 1e-9)
+        fun gym(id: String, start: Instant, vararg sets: GymSet) = GymSession(id, start, start.plusSeconds(1800), null, "kg", null, listOf(GymEntry("x", sets.toList())))
+        fun set(reps: Int?, done: Boolean, minutes: Double? = null) = GymSet(null, reps, done, false, null, minutes, null, null, null)
+        assertEquals(0.0, gym("cardio", Instant.EPOCH, set(null, true, 25.0)).strengthMin)
+        assertEquals(0.0, gym("unticked", Instant.EPOCH, set(8, false)).strengthMin)
+
+        val start = sessions[0].start
+        fun strap(at: Instant, sport: Int, minutes: Int) = strap.science.Workout(at, sport, minutes * 60)
+        val counted = Covering.strength(
+            listOf(
+                strap(start.plusSeconds(300), 52, 40), // the strap's piece of the session: counted once
+                strap(start.plusSeconds(7200), 50, 15), // core, later that day
+                strap(start.plusSeconds(86_400), 1, 30), // a run is no strength
+                strap(start.plusSeconds(2 * 86_400), 52, 20),
+            ),
+            sessions,
+        )
+        assertEquals(listOf(null, null, "w-new", "w-old"), counted.map { it.gym?.id }) // newest first
+        val byDay = Covering.byDay(counted, java.time.ZoneId.of("Europe/Berlin"))
+        val day = java.time.LocalDate.of(2026, 10, 5)
+        assertEquals(mapOf(day to 53.0, day.plusDays(2) to 20.0, java.time.LocalDate.of(2026, 7, 21) to 60.0), byDay)
+    }
+
+    @Test
     fun `Dawarich tracks parse with their own distance, and bad points and features are dropped`() {
         val tracks = DawarichFormat.tracks(JSONObject(dawarichTracks))
         assertEquals(listOf(7L, 8L, 9L), tracks.map { it.id })

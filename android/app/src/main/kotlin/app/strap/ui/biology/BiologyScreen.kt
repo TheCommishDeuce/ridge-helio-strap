@@ -2,33 +2,29 @@ package app.strap.ui.biology
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.Icon
-import androidx.compose.runtime.saveable.rememberSaveable
-import app.strap.ui.components.DailyChartSheet
-import app.strap.ui.components.ExpandableRow
-import app.strap.ui.components.RangeSlider
-import app.strap.ui.components.tinted
-import app.strap.ui.components.trendNote
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,137 +32,110 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
-import app.strap.ui.theme.MetricTone
-import app.strap.ui.theme.RidgeColors
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 import app.strap.api.ApiException
 import app.strap.api.Reader
+import app.strap.integrations.GymSession
 import app.strap.sync.Owner
 import app.strap.ui.Loading
+import app.strap.ui.components.Bar
+import app.strap.ui.components.DailyChartSheet
 import app.strap.ui.components.IconCircle
+import app.strap.ui.components.InfoButton
+import app.strap.ui.components.Infos
+import app.strap.ui.components.InsightCard
 import app.strap.ui.components.RidgeCard
 import app.strap.ui.components.SectionTitle
 import app.strap.ui.components.Sparkline
 import app.strap.ui.components.Subtle
 import app.strap.ui.components.hm
+import app.strap.ui.settings.LocalShown
+import app.strap.ui.settings.Metric
 import app.strap.ui.theme.LocalMetricColors
 import app.strap.ui.theme.LocalRidgeColors
 import app.strap.ui.theme.MetricColors
+import app.strap.ui.theme.MetricTone
 import app.strap.ui.theme.RidgeType
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import strap.science.BioAge
 import strap.science.BioAge.Term
-import strap.science.Card
-import strap.science.shown
+import strap.science.Workout
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** A biomarker under the age: a daily series and how to print it. */
-private class Marker(val label: String, val unit: String, val values: List<Double>, val tone: (MetricColors) -> Color, val format: String,
-    /** Which way the trend is good (null: neither, as weight). */
-    val higherBetter: Boolean?,
-    /** The daily rows behind [values], when the marker is a daily metric (its chart opens from the row). */
-    val daily: Map<LocalDate, Double>? = null)
+/** Gains under this many years are not worth naming: they would round to nothing. */
+private const val WORTH_NAMING = 0.25
 
-private class BiologyData(
-    val day: LocalDate,
-    /** Biological age as of today and each of the twelve weeks before, oldest first. */
-    val history: List<Pair<LocalDate, BioAge.Estimate>>,
-    val withheld: String?,
-    val markers: List<Marker>,
-    /** Steps, opened from its habit row (not listed with the other biomarkers). */
-    val steps: Marker,
-)
+/** How a habit is drawn: its name, colours, the scale its track spans, and how to print its figure. */
+internal class HabitLook(val icon: ImageVector, val tone: MetricTone, val title: String, val min: Double, val max: Double, val format: (Double) -> String)
 
-/** Weeks of estimates the trend line shows. */
-private const val TREND_WEEKS = 12L
-
-private suspend fun load(api: Reader, owner: Owner, today: LocalDate): BiologyData {
-    val profile = owner.profile()
-    val from = today.minusDays(BioAge.WINDOW_DAYS + 7 * TREND_WEEKS)
-    val daily = listOf("vo2max_estimate", "hrv_sleep_avg", "rhr_daily", "respiratory_rate_sleep", "spo2_overnight", "steps_total")
-        .associateWith { m -> api.daily(m, from, today).associate { it.day to it.value } }
-    // A step day counts when the strap saw 10 h of the waking day.
-    val worn = api.daily("cardio_load", from, today)
-        .filter { (it.flags["hr_minutes"]?.jsonPrimitive?.intOrNull ?: 0) >= BioAge.WORN_MINUTES }.mapTo(HashSet()) { it.day }
-    val wornSteps = daily.getValue("steps_total").filterKeys { it in worn }
-    val nights = api.daily("sleep_health_score_4dim", from, today).mapNotNull { r ->
-        r.flags["tst_min"]?.jsonPrimitive?.doubleOrNull?.let { r.day to BioAge.NightRow(it, r.flags["sri"]?.jsonPrimitive?.doubleOrNull) }
-    }.toMap()
-    val zone = ZoneId.systemDefault()
-    val strength = api.workoutList(from, today).filter { it.sport in BioAge.STRENGTH_SPORTS }
-        .groupBy { it.start.atZone(zone).toLocalDate() }.mapValues { (_, ws) -> ws.sumOf { it.durationS } / 60.0 }
-    fun asOf(d: LocalDate) = BioAge.asOf(d, profile?.dob, profile?.sex, daily.getValue("rhr_daily"), wornSteps, nights, strength)
-    val now = asOf(today)
-    val history = (TREND_WEEKS downTo 0).map { today.minusWeeks(it) }.mapNotNull { d -> asOf(d).shown?.let { d to it } }
-        .takeIf { now is Card.Shown }.orEmpty()
-    fun series(m: String) = daily.getValue(m).filterKeys { it > today.minusDays(30) }.toSortedMap().values.toList()
-    fun rows(m: String) = daily.getValue(m)
-    val weights = owner.weights().sortedBy { it.ts }.map { it.kg.toDouble() }
-    val markers = listOf(
-        Marker("HRV baseline", "ms", series("hrv_sleep_avg"), { it.sleep }, "%.1f", true, rows("hrv_sleep_avg")),
-        Marker("Resting HR baseline", "bpm", series("rhr_daily"), { it.heart }, "%.1f", false, rows("rhr_daily")),
-        Marker("VO₂max", "ml/kg/min", series("vo2max_estimate"), { it.recovery }, "%.1f", true, rows("vo2max_estimate")),
-        Marker("Weight", "kg", weights.takeLast(12), { it.strain }, "%.1f", null),
-        Marker("Breathing rate", "rpm", series("respiratory_rate_sleep"), { it.sleep }, "%.1f", false, rows("respiratory_rate_sleep")),
-        Marker("SpO₂", "%", series("spo2_overnight"), { it.steps }, "%.0f", true, rows("spo2_overnight")),
-    ).filter { it.values.isNotEmpty() }
-    val steps = Marker("Steps", "steps", series("steps_total"), { it.steps }, "%,.0f", true, rows("steps_total"))
-    return BiologyData(today, history, (now as? Card.Withheld)?.message, markers, steps)
+internal fun look(t: Term, c: MetricColors): HabitLook = when (t) {
+    Term.STEPS -> HabitLook(Icons.AutoMirrored.Rounded.DirectionsWalk, c.stepsTone, "Steps", 2000.0, 14_000.0) { "%,d".format((it / 10).roundToInt() * 10) }
+    Term.REGULARITY -> HabitLook(Icons.Rounded.Schedule, c.sleepTone, "Sleep regularity", 50.0, 100.0) { "${it.roundToInt()}" }
+    Term.SHORT_SLEEP -> HabitLook(Icons.Rounded.Bedtime, c.sleepTone, "Time asleep", 270.0, 540.0, ::hm)
+    Term.STRENGTH -> HabitLook(Icons.Rounded.FitnessCenter, c.strainTone, "Strength training", 0.0, 200.0) { "${it.roundToInt()} min/wk" }
+    Term.RESTING_HR, Term.VO2MAX -> HabitLook(Icons.Rounded.FavoriteBorder, c.heartTone, "Resting heart rate", 35.0, 85.0) { "${it.roundToInt()} bpm" }
 }
 
-private fun yearWord(n: Double) = if (n == 1.0) "year" else "years"
-
-/** A habit's pull on the shown age, in words: whole years, halves near zero. */
-private fun pull(shown: Double): String {
-    val a = abs(shown)
-    if (a < 0.25) return "barely moves it"
-    val n = if (a < 0.75) 0.5 else a.roundToInt().toDouble()
-    val amount = if (n == 0.5) "half a year" else "about ${n.toInt()} ${yearWord(n)}"
-    return if (shown > 0) "adds $amount" else "takes off $amount"
-}
-
-/** "About 2 years younger than 35", or "about your age". */
-private fun versus(e: BioAge.Estimate): String {
-    val d = (e.age - e.chronological).roundToInt()
-    val age = e.chronological.toInt()
-    return when {
-        d == 0 -> "About your age, $age"
-        d < 0 -> "About ${-d} ${yearWord(-d.toDouble())} younger than $age"
-        else -> "About $d ${yearWord(d.toDouble())} older than $age"
+/** What to do about a habit whose figure is [now]. */
+internal fun tip(t: Term, now: Double?): String = when (t) {
+    Term.STEPS -> {
+        val more = now?.let { ((BioAge.target(t)!!.best - it) / 100).roundToInt() * 100 } ?: 0
+        if (more > 0) "About ${"%,d".format(more)} more a day, a walk of ${maxOf(5, (more / 500.0).roundToInt() * 5)} minutes." else "You have all of it: more than about 9,000 a day adds little."
     }
+    Term.REGULARITY ->
+        if ((now ?: 0.0) >= BioAge.target(t)!!.best) "You have all of it: keep going to bed and getting up within the same hour."
+        else "Go to bed and get up within the same hour, weekends too."
+    Term.SHORT_SLEEP -> {
+        val more = now?.let { ceil((BioAge.target(t)!!.low - it) / 5).toInt() * 5 } ?: 0
+        if (more > 0) "About $more more minutes a night. From 6h 30m on it adds nothing." else "At or over 6h 30m it adds nothing, and more doesn't take years off."
+    }
+    Term.STRENGTH -> {
+        val target = BioAge.target(t)!!
+        val more = "past about 100 minutes a week, more adds nothing and takes nothing away."
+        when {
+            (now ?: 0.0) < target.low -> "One session of about 40 minutes a week earns most of it, two a little more."
+            now!! < target.best -> "You have most of it: $more"
+            else -> "You have all of it: $more"
+        }
+    }
+    Term.RESTING_HR, Term.VO2MAX -> "It follows the others: it falls with fitness and good sleep, so it has no target of its own."
 }
+
+private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
 
 /**
- * Biology: biological age (spec/02 §2.11, D36) as a range with its weekly trend, the habits
- * that move it with their figures and targets, and the other biomarkers' recent course.
+ * Biology (spec/02 §2.11, D36, D55): biological age over six months beside what the last four weeks
+ * would give, the habit with most to gain, each habit now against six months and its target, and the
+ * body signals that are no habits. Without an age the rest still shows.
  */
 @Composable
-fun BiologyScreen(api: Reader, owner: Owner, refreshKey: Any?, onSleep: () -> Unit) {
+fun BiologyScreen(api: Reader, owner: Owner, refreshKey: Any?, onSleep: () -> Unit, onGym: (GymSession) -> Unit, onWorkout: (Workout) -> Unit) {
     var data by remember { mutableStateOf<BiologyData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val today = LocalDate.now()
     LaunchedEffect(refreshKey) {
         try {
-            data = load(api, owner, today)
+            data = loadBiology(api, owner, LocalDate.now())
             error = null
         } catch (e: ApiException) {
             error = e.message
@@ -174,160 +143,275 @@ fun BiologyScreen(api: Reader, owner: Owner, refreshKey: Any?, onSleep: () -> Un
     }
     val d = data ?: return Loading(error)
     val c = LocalMetricColors.current
-    val r = LocalRidgeColors.current
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    var chart by remember { mutableStateOf<Marker?>(null) }
-    chart?.let { m -> m.daily?.let { rows -> DailyChartSheet(m.label, m.unit, rows, d.day, m.tone(c), { m.format.format(it) }) { chart = null } } }
-    val showAge = app.strap.ui.settings.LocalShown.current.metric(app.strap.ui.settings.Metric.BIO_AGE)
+    var open by rememberSaveable { mutableStateOf<Term?>(null) }
+    var chart by remember { mutableStateOf<Signal?>(null) }
+    val showAge = LocalShown.current.metric(Metric.BIO_AGE)
+    open?.let { t -> HabitSheet(t, d, showAge, onSleep, onGym, onWorkout) { open = null } }
+    chart?.let { s -> s.daily?.let { DailyChartSheet(s.kind.label, s.kind.unit, it, d.day, signalColor(s.kind, c), s.kind::format) { chart = null } } }
+    val habits = HABITS.filter { d.now(it) != null }.let { l -> if (showAge) l.sortedByDescending(d::gain) else l }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val now = d.history.lastOrNull()?.second.takeIf { showAge }
-        if (now == null && showAge) {
-            item { RidgeCard { Subtle(d.withheld ?: "Not computed yet.") } }
-            return@LazyColumn
-        }
-        if (now != null) {
-            val younger = now.age - now.chronological < 0.5
-            val tone = if (younger) r.zoneGreen else r.zoneYellow
-            val asOf = d.history.last().first.format(DateTimeFormatter.ofPattern("d MMM"))
-            item {
-                RidgeCard(spacing = 6.dp) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Subtle("Biological age · as of $asOf" + if (now.early) " · early estimate" else "", style = RidgeType.caption)
-                        Text("${now.low.roundToInt()}–${now.high.roundToInt()}", fontSize = 52.sp, lineHeight = 58.sp, style = RidgeType.body)
-                        Text(versus(now), style = RidgeType.label, color = tone,
-                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(tone.copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 4.dp))
-                        Subtle(
-                            if (now.early) "From the weeks there are so far; it firms up over six months of wear."
-                            else "From your last six months, against the typical person your age and sex.",
-                            Modifier.padding(top = 6.dp), RidgeType.caption,
-                        )
-                    }
-                    if (d.history.size >= 2) {
-                        AgeLine(d.history.map { it.second.age }, now.chronological, tone)
-                        Row(Modifier.fillMaxWidth()) {
-                            Subtle(d.history.first().first.format(DateTimeFormatter.ofPattern("d MMM")), Modifier.weight(1f), RidgeType.caption)
-                            Subtle(asOf, style = RidgeType.caption)
-                        }
-                    }
-                }
-            }
-            item { SectionTitle("What moves it") }
-            item {
-                val i = now.inputs
-                fun open(metric: String) = { chart = d.markers.firstOrNull { it.daily != null && it.label == metric } }
-                val rows = listOfNotNull(
-                    now.part(Term.RESTING_HR)?.let { p ->
-                        Habit(Icons.Rounded.FavoriteBorder, c.heartTone, "Resting heart rate", p.shown, "Nightly low, median" to "${i.sleepingRhr.roundToInt()} bpm", null,
-                            open("Resting HR baseline"))
-                    },
-                    now.part(Term.STEPS)?.let { p ->
-                        Habit(Icons.Rounded.DirectionsWalk, c.stepsTone, "Steps", p.shown, "A day, on days worn 10 h" to "%,d".format(i.steps.roundToInt()),
-                            "Aim for" to "8,000–10,000", { chart = d.steps })
-                    },
-                    now.part(Term.REGULARITY)?.let { p ->
-                        Habit(Icons.Rounded.Schedule, c.sleepTone, "Sleep regularity", p.shown, "Weekly SRI, average" to "${i.sri.roundToInt()}", null, onSleep)
-                    },
-                    now.part(Term.SHORT_SLEEP)?.let { p ->
-                        Habit(Icons.Rounded.Bedtime, c.sleepTone, "Time asleep", p.shown, "A night, average" to hm(i.asleepMin), "Aim for" to "at least 6h 30m", onSleep)
-                    },
-                    now.part(Term.STRENGTH)?.let { p ->
-                        Habit(Icons.Rounded.FitnessCenter, c.strainTone, "Strength training", p.shown, "Strength and core workouts" to "${i.strengthMinPerWeek.roundToInt()} min a week",
-                            "Aim for" to "40 min a week", null)
-                    },
-                )
-                RidgeCard(spacing = 4.dp) {
-                    rows.forEachIndexed { k, h ->
-                        if (k > 0) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(r.surface3))
-                        Biomarker(h, r)
-                    }
-                    if (now.fitnessCapped) Subtle("Resting heart rate and steps together move it by 3 years at most.", Modifier.padding(top = 6.dp), RidgeType.caption)
-                }
-            }
-            item {
-                RidgeCard {
-                    Subtle(
-                        "Each habit is scored against the typical person your age and sex, by how much it moves the risk of dying in large studies, " +
-                            "turned into years and shrunk by 40 %, because those studies didn't allow for each other. Strength only ever takes years off and " +
-                            "short sleep only ever adds them. It's an estimate for insight, not a medical measurement, so it is shown as a range in whole years.",
-                        style = RidgeType.caption,
-                    )
+        if (showAge) {
+            item { d.age?.let { AgeCard(it, d.recentAge) } ?: MissingCard(d) }
+            habits.firstOrNull()?.takeIf { d.gain(it) >= WORTH_NAMING }?.let { t ->
+                item {
+                    val l = look(t, c)
+                    InsightCard(l.icon, l.tone, "Most to gain: ${l.title.lowercase()}", "Up to ${yearsText(d.gain(t))}. ${tip(t, d.now(t))}") { open = t }
                 }
             }
         }
-        if (d.markers.isNotEmpty()) {
-            item { SectionTitle("Other biomarkers") }
+        if (habits.isNotEmpty()) {
+            item { SectionTitle("Habits") }
             item {
                 RidgeCard(spacing = 0.dp) {
-                    d.markers.forEachIndexed { i, m ->
-                        if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(r.surface3))
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).let { if (m.daily != null) it.clickable { chart = m } else it }.padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(m.label, style = RidgeType.rowTitle)
-                                Row {
-                                    val t = trendNote(m.values, m.higherBetter, steady = 0.02, up = "Increasing", down = "Decreasing", still = "Stable")
-                                    Text(t.text, style = RidgeType.body, color = t.color)
-                                    Subtle(" · ${m.format.format(m.values.last())} ${m.unit}", style = RidgeType.body)
-                                }
-                            }
-                            Sparkline(m.values, m.tone(c), Modifier.width(96.dp), height = 30.dp)
-                            if (m.daily != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = muted, modifier = Modifier.padding(start = 6.dp))
-                        }
+                    Legend(habits.any(d::compares))
+                    habits.forEach { t -> HabitRow(t, d, showAge) { open = t } }
+                }
+            }
+        }
+        if (d.signals.isNotEmpty()) {
+            item { SectionTitle("Body signals") }
+            item {
+                RidgeCard(spacing = 0.dp) {
+                    Subtle("The last 30 days against the 3 months before", Modifier.padding(bottom = 4.dp), RidgeType.caption)
+                    d.signals.forEachIndexed { i, s ->
+                        if (i > 0) Hairline()
+                        SignalRow(s, signalColor(s.kind, c)) { chart = s }
                     }
                 }
             }
         }
+        if (habits.isEmpty() && d.signals.isEmpty() && !showAge) item { RidgeCard { Subtle("Nothing yet: wear the strap for a night and a day.") } }
     }
 }
 
-/** One habit behind the age: what it adds or takes off, the figure it was worked from, and a target where there is one. */
-private class Habit(
-    val icon: ImageVector, val tone: MetricTone, val title: String, val shown: Double,
-    val figure: Pair<String, String>, val target: Pair<String, String>?, val onOpen: (() -> Unit)?,
-)
+private fun signalColor(k: Signal.Kind, c: MetricColors): Color = when (k) {
+    Signal.Kind.HRV, Signal.Kind.BREATHING -> c.sleep
+    Signal.Kind.VO2MAX -> c.recovery
+    Signal.Kind.WEIGHT -> c.strain
+    Signal.Kind.SPO2 -> c.steps
+}
 
-/**
- * A habit as the prototype draws an age biomarker: icon chip, name, the years it moves your age
- * (in colour), a chevron when it opens something; under it, its figure and target.
- */
 @Composable
-private fun Biomarker(h: Habit, r: RidgeColors) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).let { m -> h.onOpen?.let { m.clickable(onClick = it) } ?: m }.padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+internal fun Hairline() = Box(Modifier.fillMaxWidth().height(1.dp).background(LocalRidgeColors.current.surface3))
+
+// ── the age ──────────────────────────────────────────────────────────────────
+
+@Composable
+private fun AgeCard(age: BioAge.Estimate, recent: BioAge.Estimate?) {
+    val r = LocalRidgeColors.current
+    val tone = if (age.age - age.chronological < 0.5) r.zoneGreen else r.zoneYellow
+    RidgeCard(spacing = 6.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconCircle(h.icon, h.tone.container, h.tone.accent, size = 36.dp, iconSize = 18.dp)
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(h.title, style = RidgeType.rowTitle)
-                Text(pull(h.shown).replaceFirstChar { it.uppercase() }, style = RidgeType.body,
-                    color = when { abs(h.shown) < 0.25 -> MaterialTheme.colorScheme.onSurfaceVariant; h.shown < 0 -> r.good; else -> r.warn })
-            }
-            if (h.onOpen != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Subtle("Biological age · " + if (age.early) "early estimate" else "last six months", Modifier.weight(1f), RidgeType.caption)
+            InfoButton(Infos.bioAge, Modifier.size(24.dp))
         }
-        listOfNotNull(h.figure, h.target).forEach { (k, v) ->
-            Row(Modifier.fillMaxWidth().padding(start = 48.dp)) {
-                Text(k, style = RidgeType.body, modifier = Modifier.weight(1f))
-                Text(v, style = RidgeType.label)
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(range(age), style = RidgeType.bigNumber, modifier = Modifier.weight(1f))
+            Text(versusText(age), style = RidgeType.label, color = tone,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(tone.copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 4.dp))
+        }
+        AgeScale(age, recent)
+        when {
+            recent != null -> Text(buildAnnotatedString {
+                withStyle(SpanStyle(color = recentColor(age, recent))) { append("● ") }
+                withStyle(SpanStyle(fontWeight = RidgeType.label.fontWeight)) { append("Last 4 weeks: ${range(recent)}. ") }
+                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(headingText(recent, age)) }
+            }, style = RidgeType.body, modifier = Modifier.padding(top = 4.dp))
+            age.early -> Subtle("From the weeks there are so far; it firms up over six months of wear.", Modifier.padding(top = 4.dp))
         }
     }
 }
 
-/** Biological age over the weeks, the chronological age as a dashed line. */
+private fun range(e: BioAge.Estimate) = "${e.low.roundToInt()}–${e.high.roundToInt()}"
+
+/** Green when the last four weeks hold or lower the age, yellow when they raise it. */
 @Composable
-private fun AgeLine(ages: List<Double>, chronological: Double, color: Color) {
-    val dash = MaterialTheme.colorScheme.onSurfaceVariant
+private fun recentColor(age: BioAge.Estimate, recent: BioAge.Estimate): Color =
+    LocalRidgeColors.current.let { if (yearsText(recent.age - age.age) == null || recent.age < age.age) it.good else it.warn }
+
+/** Both ages as ranges over the years, the owner's own age as a dashed line through them. */
+@Composable
+private fun AgeScale(age: BioAge.Estimate, recent: BioAge.Estimate?) {
+    val text = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val card = LocalRidgeColors.current.card
+    val lead = recent?.let { recentColor(age, it) }
+    val measurer = rememberTextMeasurer()
+    val style = RidgeType.caption.copy(color = muted)
     Spacer(
-        Modifier.fillMaxWidth().height(90.dp).padding(top = 8.dp).drawWithCache {
-            val lo = minOf(ages.min(), chronological) - 0.6
-            val hi = maxOf(ages.max(), chronological) + 0.6
-            fun x(i: Int) = if (ages.size == 1) size.width / 2 else i * size.width / (ages.size - 1)
-            fun y(v: Double) = size.height - ((v - lo) / (hi - lo)).toFloat() * size.height
-            val line = Path().apply { ages.forEachIndexed { i, v -> if (i == 0) moveTo(x(i), y(v)) else lineTo(x(i), y(v)) } }
+        Modifier.fillMaxWidth().padding(top = 8.dp).height(if (recent != null) 84.dp else 62.dp).drawWithCache {
+            val all = listOfNotNull(age, recent)
+            val lo = floor(minOf(all.minOf { it.low }, age.chronological - 3)) - 1
+            val hi = ceil(maxOf(all.maxOf { it.high }, age.chronological + 3)) + 1
+            fun x(v: Double) = ((v - lo) / (hi - lo)).toFloat() * size.width
+            val you = measurer.measure("your age, ${age.chronological.toInt()}", style)
+            val step = if (hi - lo > 12) 4 else 2
+            val ticks = generateSequence((ceil(lo / step) * step).toInt()) { it + step }.takeWhile { it <= hi }.map { it to measurer.measure("$it", style) }.toList()
+            val top = you.size.height + 4.dp.toPx()
+            val bar = 12.dp.toPx()
+            val rows = all.mapIndexed { i, e -> e to top + 4.dp.toPx() + i * (bar + 8.dp.toPx()) }
+            val bottom = rows.last().second + bar + 4.dp.toPx()
             onDrawBehind {
-                drawLine(dash, Offset(0f, y(chronological)), Offset(size.width, y(chronological)), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
-                drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-                drawCircle(color, 4.dp.toPx(), Offset(x(ages.lastIndex), y(ages.last())))
+                fun left(center: Float, width: Int) = (center - width / 2f).coerceIn(0f, size.width - width)
+                val cx = x(age.chronological)
+                drawText(you, topLeft = Offset(left(cx, you.size.width), 0f))
+                rows.forEachIndexed { i, (e, y) ->
+                    val color = if (i == 0) text else lead!!
+                    drawRoundRect(color.copy(alpha = 0.24f), Offset(x(e.low), y), Size(x(e.high) - x(e.low), bar), CornerRadius(bar / 2))
+                }
+                drawLine(muted, Offset(cx, top), Offset(cx, bottom), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
+                rows.forEachIndexed { i, (e, y) ->
+                    drawCircle(card, 8.dp.toPx(), Offset(x(e.age), y + bar / 2))
+                    drawCircle(if (i == 0) text else lead!!, 6.dp.toPx(), Offset(x(e.age), y + bar / 2))
+                }
+                ticks.forEach { (v, t) -> drawText(t, topLeft = Offset(left(x(v.toDouble()), t.size.width), bottom + 2.dp.toPx())) }
             }
         },
     )
+}
+
+/** Why there is no age: what the profile lacks, or how far each count is. */
+@Composable
+private fun MissingCard(d: BiologyData) {
+    val r = LocalRidgeColors.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    RidgeCard {
+        val counts = d.withheld?.reason !in setOf("bioage_needs_profile", "bioage_age_range")
+        Text(if (counts) "Biological age needs more nights and days" else "Biological age", style = RidgeType.cardTitle)
+        if (!counts) return@RidgeCard Subtle(d.withheld?.message ?: "Not computed yet.")
+        // The nights of sleep are the same nights, unless some had no resting heart rate.
+        d.needs.filter { (k, v) -> k != BioAge.Need.SLEEPS || v != d.needs[BioAge.Need.NIGHTS] }.forEach { (k, v) ->
+            val (have, need) = v
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row {
+                    Text(when (k) {
+                        BioAge.Need.DAYS -> "Days since you started"
+                        BioAge.Need.NIGHTS -> "Nights with a resting heart rate"
+                        BioAge.Need.STEP_DAYS -> "Days worn for 10 hours"
+                        BioAge.Need.SRI_WEEKS -> "Weeks with a sleep-regularity score"
+                        BioAge.Need.SLEEPS -> "Nights of sleep"
+                    }, style = RidgeType.body, modifier = Modifier.weight(1f))
+                    Text("${minOf(have, need)} of $need", style = RidgeType.label, color = if (have >= need) r.good else muted)
+                }
+                Bar(have.toFloat() / need, LocalMetricColors.current.recovery)
+            }
+        }
+    }
+}
+
+// ── the habits ───────────────────────────────────────────────────────────────
+
+/** What the marks on the habits' tracks are. */
+@Composable
+private fun Legend(compares: Boolean) {
+    val r = LocalRidgeColors.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        @Composable
+        fun mark(label: String, shape: @Composable () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            shape()
+            Subtle(label, style = RidgeType.caption)
+        }
+        mark(if (compares) "last 4 weeks" else "so far") { Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface)) }
+        if (compares) mark("six months") { Box(Modifier.size(2.dp, 11.dp).background(muted)) }
+        mark("target") { Box(Modifier.size(14.dp, 6.dp).clip(CircleShape).background(r.good.copy(alpha = 0.35f))) }
+    }
+}
+
+@Composable
+private fun HabitRow(t: Term, d: BiologyData, showAge: Boolean, onOpen: () -> Unit) {
+    val l = look(t, LocalMetricColors.current)
+    val r = LocalRidgeColors.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val now = d.now(t) ?: return
+    val was = d.sixMonths.of(t).takeIf { d.compares(t) }
+    val target = BioAge.target(t)
+    val effect = if (showAge) d.effect(t, now) else null
+    val rest = when {
+        target == null -> null
+        effect != null && d.gain(t) >= WORTH_NAMING -> "${yearsText(d.gain(t))} to gain"
+        now >= target.low -> "on target"
+        else -> "under target"
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Show ${l.title.lowercase()}", onClick = onOpen).padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconCircle(l.icon, l.tone.container, l.tone.accent, size = 36.dp, iconSize = 18.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(l.title, style = RidgeType.rowTitle)
+                Text(buildAnnotatedString {
+                    effect?.let { e -> withStyle(SpanStyle(color = effectColor(e))) { append(effectText(e)) } }
+                    rest?.let { append(if (effect != null) " · $it" else it.replaceFirstChar(Char::uppercase)) }
+                }, style = RidgeType.caption, color = muted)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(l.format(now), style = RidgeType.rowTitle)
+                was?.let { Subtle("was ${l.format(it).substringBefore(" min/wk").substringBefore(" bpm")}", style = RidgeType.caption) }
+            }
+        }
+        HabitTrack(l, now, was, target, r.good)
+    }
+}
+
+/** Green for years taken off, yellow for years added, muted for neither. */
+@Composable
+internal fun effectColor(shown: Double): Color = when {
+    yearsText(shown) == null -> MaterialTheme.colorScheme.onSurfaceVariant
+    shown < 0 -> LocalRidgeColors.current.good
+    else -> LocalRidgeColors.current.warn
+}
+
+/** A habit on its own scale: the target shaded, a tick at six months, a dot where it stands now. */
+@Composable
+private fun HabitTrack(l: HabitLook, now: Double, was: Double?, target: BioAge.Target?, good: Color) {
+    val r = LocalRidgeColors.current
+    val tick = MaterialTheme.colorScheme.onSurfaceVariant
+    Spacer(
+        Modifier.fillMaxWidth().height(16.dp).drawWithCache {
+            val pad = 8.dp.toPx()
+            fun x(v: Double) = pad + ((v - l.min) / (l.max - l.min)).toFloat().coerceIn(0f, 1f) * (size.width - 2 * pad)
+            val cy = size.height / 2
+            onDrawBehind {
+                drawRoundRect(r.surface3, Offset(0f, cy - 1.5.dp.toPx()), Size(size.width, 3.dp.toPx()), CornerRadius(1.5.dp.toPx()))
+                target?.let {
+                    val from = x(it.low)
+                    val to = it.high?.let(::x) ?: size.width
+                    drawRoundRect(good.copy(alpha = 0.35f), Offset(from, cy - 3.dp.toPx()), Size(to - from, 6.dp.toPx()), CornerRadius(3.dp.toPx()))
+                }
+                was?.let { drawRoundRect(tick, Offset(x(it) - 1.dp.toPx(), cy - 6.dp.toPx()), Size(2.dp.toPx(), 12.dp.toPx()), CornerRadius(1.dp.toPx())) }
+                drawCircle(r.card, 8.dp.toPx(), Offset(x(now), cy))
+                drawCircle(l.tone.accent, 5.5.dp.toPx(), Offset(x(now), cy))
+            }
+        },
+    )
+}
+
+// ── the body signals ─────────────────────────────────────────────────────────
+
+@Composable
+private fun SignalRow(s: Signal, color: Color, onOpen: () -> Unit) {
+    val r = LocalRidgeColors.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val change = s.change
+    val (note, noteColor) = when {
+        change == null -> "Too new to compare" to muted
+        s.steady -> "Steady" to muted
+        else -> {
+            val by = (if (change > 0) "+" else "−") + s.kind.withUnit(kotlin.math.abs(change))
+            by + (s.since?.let { " since ${it.format(DAY)}" } ?: " on your usual ${s.kind.format(s.usual!!)}") to
+                when { s.kind.higherBetter == null -> muted; s.kind.higherBetter == change > 0 -> r.good; else -> r.warn }
+        }
+    }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).let { if (s.daily != null) it.clickable(onClick = onOpen) else it }.padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(s.kind.label, style = RidgeType.rowTitle)
+            Text(note, style = RidgeType.caption, color = noteColor)
+        }
+        Sparkline(s.course, color, Modifier.padding(start = 8.dp).width(64.dp), height = 26.dp)
+        Text(s.kind.withUnit(s.now), style = RidgeType.rowTitle, textAlign = TextAlign.End, modifier = Modifier.width(82.dp))
+        // Weight has no chart to open: the journal keeps it.
+        if (s.daily != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = muted, modifier = Modifier.padding(start = 2.dp).size(20.dp))
+        else Spacer(Modifier.width(22.dp))
+    }
 }

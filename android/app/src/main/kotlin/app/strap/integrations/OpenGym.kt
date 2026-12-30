@@ -6,6 +6,7 @@ import app.strap.pairing.serviceUrl
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.time.Duration
 import java.time.Instant
 
 /** One logged openGym workout (spec/03 §1). Read-only: openGym owns the sets, the strap the signals (D41). */
@@ -22,6 +23,13 @@ data class GymSession(
 ) {
     /** Sets carry the time they were ticked done only on newer openGym versions. */
     val timed: Boolean get() = entries.any { e -> e.sets.any { it.at != null } }
+
+    /** Minutes of strength training (spec/02 §2.11): the session, rests included, without its timed cardio sets; 0 when no weight set was done. */
+    val strengthMin: Double get() {
+        val done = entries.flatMap { it.sets }.filter { it.done }
+        if (done.none { it.reps != null }) return 0.0
+        return (Duration.between(start, end).seconds / 60.0 - done.sumOf { it.minutes ?: 0.0 }).coerceAtLeast(0.0)
+    }
 }
 
 /** One exercise in a session: its openGym id and its sets in order. */

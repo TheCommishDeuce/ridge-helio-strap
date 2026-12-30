@@ -349,7 +349,8 @@ private fun AppShell(app: StrapApp, requestedTab: MutableState<Tab?>, requestedW
                                     onGym = { g -> shell.push(Pushed.GymSession(g.id)) }, onTrack = { day, id -> shell.push(Pushed.Track(day.toEpochDay(), id)) },
                                     day = shell.fitnessDay, onDay = { shell.fitnessDay = it }, actions = sessions,
                                     addNow = shell.addSession, onAddOpened = { shell.addSession = false }) }
-                                Tab.BIOLOGY -> BiologyScreen(api, app.owner, (sync is SyncState.Finished) to version) { shell.select(Tab.SLEEP) }
+                                Tab.BIOLOGY -> BiologyScreen(api, app.owner, Triple(sync is SyncState.Finished, version, gymChanges), onSleep = { shell.select(Tab.SLEEP) },
+                                    onGym = { g -> shell.push(Pushed.GymSession(g.id)) }) { w -> shell.push(Pushed.Workout(w.start.toEpochMilli())) }
                                 Tab.STRAP -> StrapScreen(app, sync)
                             }
                         }

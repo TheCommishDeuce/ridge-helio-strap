@@ -93,6 +93,17 @@ object Infos {
         ),
         listOfNotNull(hrmax?.let { "Max HR" to "$it bpm (Tanaka 208 − 0.7 × age)" }, rhr?.let { "Resting" to "$it bpm" }),
     )
+    val bioAge = Info(
+        "Biological age",
+        listOf(
+            "How old your habits look: your age, plus or minus the years your habits add or take off, over the last six months.",
+            "Each habit is scored against the typical person your age and sex, by how much it moves the risk of dying in large studies, turned into years and shrunk by 40 %, because most of those studies don't allow for the other habits. " +
+                "Strength only ever takes years off, short sleep only ever adds them, and the whole moves by 5 years at most.",
+            "The last 4 weeks go through the same formula. They are a short stretch, so their range is wider: read them as the direction you are heading in.",
+            "It is an estimate for insight, not a medical measurement, so it is shown as a range in whole years.",
+        ),
+        listOf("Resting heart rate" to "Zhang 2016", "Steps" to "Paluch 2022", "Sleep regularity" to "Windred 2024", "Time asleep" to "Yuan 2024", "Strength" to "Zhang 2026"),
+    )
     val vo2 = Info("VO₂max", listOf("Estimated from your profile, activity answer and resting heart rate (Jurca 2005)."))
     val detailSteps = Info("Reading the chart", listOf("Press and drag on the chart to read any bar. Day shows steps per hour; Week and Month show each day's total."))
     val detail = Info("Reading the chart", listOf(

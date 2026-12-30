@@ -13,7 +13,7 @@ history.
   <img src="docs/screenshots/demo-recovery.png" width="19%" alt="Recovery: the score, HRV and resting heart rate, the weighted parts">
   <img src="docs/screenshots/demo-sleep.png" width="19%" alt="Sleep: the strap's score, time in bed and asleep, the night's headline, sleep health">
   <img src="docs/screenshots/demo-fitness.png" width="19%" alt="Fitness: the day's note, training load against its range, PAI, weekly steps">
-  <img src="docs/screenshots/demo-biology.png" width="19%" alt="Biology: biological age as a range, and the habits that move it against their targets">
+  <img src="docs/screenshots/demo-biology.png" width="19%" alt="Biology: biological age as a range beside the last 4 weeks, and each habit against its target">
 </p>
 
 <p>
@@ -39,8 +39,8 @@ history.
   workout, walk, ride and gym session among your past year's.
 - **Trends**: each metric over a day, a week, a month, 3 months, 6 months or a year, against
   your usual range.
-- **Biology and Journal**: biological age from your habits, and a log for caffeine, alcohol
-  and weight.
+- **Biology and Journal**: biological age from your habits over six months, where the last 4 weeks
+  are taking it and which habit has most to gain; and a log for caffeine, alcohol and weight.
 - **Your choice of what you see**: hide Today's cards or single metrics; see where each number
   comes from.
 - **Strap**: battery, the strap's own alarms, and its heart-rate, sleep, stress, SpO₂ and
@@ -49,7 +49,8 @@ history.
   - **Health Connect**: Ridge writes your days there for other apps on the phone to read.
     Write-only.
   - **[openGym](https://github.com/DuarteSantos8/openGym)**: your gym sessions on Fitness,
-    with the strap's heart rate through each exercise and set. Read-only.
+    with the strap's heart rate through each exercise and set. They count as strength
+    training in Biology. Read-only.
   - **[Dawarich](https://github.com/Freika/dawarich)**: your walks, runs and rides on a map
     with the heart rate through them. Read-only; Ridge itself never records where you go.
 - **Honest numbers**: a metric that lacks the data it needs is withheld and says why, never

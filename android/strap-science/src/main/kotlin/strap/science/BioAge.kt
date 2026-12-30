@@ -56,17 +56,13 @@ public object BioAge {
     private val SLEEP_CURVE = listOf(270.0 to 9.17, 330.0 to 2.12, 390.0 to 0.0)
     private const val SLEEP_LIMIT = 4.0
 
-    // Strength: Momma 2022 dose–response (Figure 4), RR with its CI; credit only, 0 from 140 min.
-    private val STRENGTH_RR = listOf(
-        0.0 to 1.0, 10.0 to 0.94, 20.0 to 0.89, 30.0 to 0.85, 40.0 to 0.83, 50.0 to 0.83, 60.0 to 0.84, 70.0 to 0.845,
-        80.0 to 0.85, 90.0 to 0.865, 100.0 to 0.89, 110.0 to 0.92, 120.0 to 0.95, 130.0 to 0.97, 140.0 to 1.0,
-    )
-    private val STRENGTH_CI_LOW = listOf(0.0 to 1.0) + listOf(0.926, 0.868, 0.820, 0.794, 0.799, 0.805, 0.810, 0.816, 0.829, 0.856, 0.879, 0.902, 0.926, 0.950)
-        .mapIndexed { i, v -> 10.0 * (i + 1) to v }
-    private val STRENGTH_CI_HIGH = listOf(0.0 to 1.0) + listOf(0.953, 0.914, 0.883, 0.864, 0.870, 0.875, 0.881, 0.886, 0.900, 0.927, 0.958, 0.994, 1.028, 1.062)
-        .mapIndexed { i, v -> 10.0 * (i + 1) to v }
-    private val STRENGTH_LOW = ln(0.83) / G
-    private const val STRENGTH_TOP_MIN = 140.0
+    // Strength: Zhang 2026 (147,374 people, asked again every 2–4 years for up to 30; allowed for
+    // aerobic activity), HR by the groups' mean minutes a week. Credit only, and it is never taken
+    // back: the last two groups (90–119 at 0.87, 120 and over at 0.92) overlap, so they are pooled
+    // (inverse variance) and hold from there on. D55.
+    private val STRENGTH_HR = listOf(0.0 to 1.0, 12.0 to 0.95, 42.0 to 0.91, 72.0 to 0.91, 102.0 to 0.90)
+    private val STRENGTH_CI_LOW = listOf(0.0 to 1.0, 12.0 to 0.92, 42.0 to 0.87, 72.0 to 0.86, 102.0 to 0.855)
+    private val STRENGTH_CI_HIGH = listOf(0.0 to 1.0, 12.0 to 0.97, 42.0 to 0.95, 72.0 to 0.96, 102.0 to 0.946)
 
     // VO₂max (optional): RR 0.87 (0.84–0.90) per MET (Kodama 2009), half weight; FRIEND P50.
     private const val VO2_WEIGHT = 0.5
@@ -90,7 +86,33 @@ public object BioAge {
         val asleepMin: Double,
         val strengthMinPerWeek: Double,
         val vo2max: Double? = null,
-    )
+    ) {
+        /** The same with [term]'s figure at [value]. */
+        public fun with(term: Term, value: Double): Inputs = when (term) {
+            Term.RESTING_HR -> copy(sleepingRhr = value)
+            Term.STEPS -> copy(steps = value)
+            Term.VO2MAX -> copy(vo2max = value)
+            Term.REGULARITY -> copy(sri = value)
+            Term.SHORT_SLEEP -> copy(asleepMin = value)
+            Term.STRENGTH -> copy(strengthMinPerWeek = value)
+        }
+    }
+
+    /** Where a habit is worth being: [low] (to [high]) is shown as the target, [best] is where its term has nothing left to give. */
+    public data class Target(val low: Double, val high: Double?, val best: Double)
+
+    /** The habits' targets; null for resting heart rate, which follows from the others. */
+    public fun target(term: Term): Target? = when (term) {
+        Term.STEPS -> Target(8000.0, 10_000.0, 9000.0)
+        Term.REGULARITY -> Target(85.0, null, 85.0)
+        Term.SHORT_SLEEP -> Target(390.0, null, 390.0)
+        Term.STRENGTH -> Target(40.0, null, 102.0)
+        Term.RESTING_HR, Term.VO2MAX -> null
+    }
+
+    /** Years the shown age would drop with [term] at its best, the shared limits counted; 0 when there is nothing to gain. */
+    public fun gain(i: Inputs, term: Term): Double =
+        target(term)?.let { estimate(i).age - estimate(i.with(term, it.best)).age }?.coerceAtLeast(0.0) ?: 0.0
 
     /** One term in years before shrinkage, with its band; [shown] is what it adds to the shown age. */
     public data class Part(val term: Term, val years: Double, val low: Double, val high: Double) {
@@ -180,12 +202,8 @@ public object BioAge {
     }
 
     private fun strength(i: Inputs): Part {
-        val m = i.strengthMinPerWeek
-        if (m <= 0 || m >= STRENGTH_TOP_MIN) return Part(Term.STRENGTH, 0.0, 0.0, 0.0)
-        fun years(table: List<Pair<Double, Double>>) = ln(minOf(1.0, interp(table, m))) / G
-        val c = interp(lnCurve(STRENGTH_RR), m).coerceIn(STRENGTH_LOW, 0.0)
-        val (lo, hi) = ordered(years(STRENGTH_CI_LOW), years(STRENGTH_CI_HIGH), STRENGTH_LOW, 0.0)
-        return Part(Term.STRENGTH, c, lo, hi)
+        fun years(table: List<Pair<Double, Double>>) = interp(lnCurve(table), i.strengthMinPerWeek)
+        return Part(Term.STRENGTH, years(STRENGTH_HR), years(STRENGTH_CI_LOW), years(STRENGTH_CI_HIGH))
     }
 
     public fun estimate(i: Inputs, early: Boolean = false): Estimate {
@@ -219,48 +237,127 @@ public object BioAge {
     public data class NightRow(val asleepMin: Double, val sri: Double?)
 
     /**
-     * The estimate as of [asOf], from the [WINDOW_DAYS] complete days before it: nightly resting HR
-     * ([rhr]), the day's steps where the strap was worn 10 h awake ([wornSteps]), each main night
-     * ([nights]) and strength minutes per day ([strengthMin]). With under [WINDOW_DAYS] of data but at
-     * least [EARLY_DAYS] it is "early": the rules scale to the days there are and the range widens.
+     * What the estimate is worked from, by day: nightly resting HR ([rhr]), the day's steps where the
+     * strap was worn 10 h awake ([wornSteps]), each main night ([nights]) and strength minutes ([strengthMin]).
      */
-    public fun asOf(
-        asOf: LocalDate,
-        dob: LocalDate?,
-        sex: String?,
-        rhr: Map<LocalDate, Double>,
-        wornSteps: Map<LocalDate, Double>,
-        nights: Map<LocalDate, NightRow>,
-        strengthMin: Map<LocalDate, Double>,
-    ): Card<Estimate> {
-        if (dob == null || (sex != "male" && sex != "female")) return withheld("bioage_needs_profile")
+    public class History(
+        public val rhr: Map<LocalDate, Double>,
+        public val wornSteps: Map<LocalDate, Double>,
+        public val nights: Map<LocalDate, NightRow>,
+        public val strengthMin: Map<LocalDate, Double>,
+    ) {
+        /** The strap's first day from [first] through [last]; openGym's sessions can go back further. */
+        internal fun since(first: LocalDate, last: LocalDate): LocalDate? = (rhr.keys + wornSteps.keys + nights.keys).filter { it in first..last }.minOrNull()
+    }
+
+    /** The habits' figures over some days, each null without a day to work it from. */
+    public data class Figures(val rhr: Double?, val steps: Double?, val sri: Double?, val asleepMin: Double?, val strengthMinPerWeek: Double?) {
+        public fun of(term: Term): Double? = when (term) {
+            Term.RESTING_HR -> rhr
+            Term.STEPS -> steps
+            Term.REGULARITY -> sri
+            Term.SHORT_SLEEP -> asleepMin
+            Term.STRENGTH -> strengthMinPerWeek
+            Term.VO2MAX -> null
+        }
+
+        internal fun inputs(age: Double, sex: String): Inputs? =
+            if (rhr == null || steps == null || sri == null || asleepMin == null || strengthMinPerWeek == null) null
+            else Inputs(age, sex, rhr, steps, sri, asleepMin, strengthMinPerWeek)
+    }
+
+    /** The last four weeks, set beside the six months (D55). */
+    public const val RECENT_DAYS: Long = 28
+
+    private fun between(a: LocalDate, b: LocalDate) = java.time.temporal.ChronoUnit.DAYS.between(a, b)
+
+    /** One SRI a week: the latest in each 7-day block counted back from [last]. */
+    private fun weeklySri(nights: Map<LocalDate, NightRow>, last: LocalDate): Map<Long, Double> =
+        nights.entries.filter { it.value.sri != null }.groupBy { between(it.key, last) / 7 }.mapValues { (_, week) -> week.maxBy { it.key }.value.sri!! }
+
+    /** The habits over the [days] complete days before [asOf]; strength is a week's average since the strap's first of them. */
+    public fun figures(asOf: LocalDate, days: Long, h: History): Figures {
+        val last = asOf.minusDays(1)
+        val first = asOf.minusDays(days)
+        fun <V> inWindow(m: Map<LocalDate, V>) = m.filterKeys { it in first..last }
+        fun Collection<Double>.mean() = if (isEmpty()) null else average()
+        val nights = inWindow(h.nights)
+        // From the first day the weeks count, on both sides of the average.
+        val strength = h.since(first, last)?.let { since -> inWindow(h.strengthMin).filterKeys { it >= since }.values.sum() / (between(since, asOf) / 7.0) }
+        return Figures(
+            inWindow(h.rhr).values.toList().takeIf { it.isNotEmpty() }?.let { Robust.median(it) },
+            inWindow(h.wornSteps).values.mean(), weeklySri(nights, last).values.mean(), nights.values.map { it.asleepMin }.mean(), strength,
+        )
+    }
+
+    /** [term]'s figure in each of the [weeks] 7-day blocks before [asOf], oldest first; null where there is nothing to show. */
+    public fun weekly(asOf: LocalDate, weeks: Int, term: Term, h: History): List<Double?> {
+        val since = h.since(asOf.minusWeeks(weeks.toLong()), asOf.minusDays(1))
+        return (weeks - 1 downTo 0).map { k ->
+            val end = asOf.minusWeeks(k.toLong())
+            when {
+                since == null || since >= end -> null
+                // The minutes as they were: a first, partial week is not blown up to a whole one.
+                term == Term.STRENGTH -> h.strengthMin.filterKeys { it >= maxOf(since, end.minusDays(7)) && it < end }.values.sum()
+                else -> figures(end, 7, h).of(term)
+            }
+        }
+    }
+
+    /** What the estimate needs, and how much of it there is. */
+    public enum class Need { DAYS, NIGHTS, STEP_DAYS, SRI_WEEKS, SLEEPS }
+
+    /**
+     * Each [Need] as (have, needed) as of [asOf]: half the window's days for each daily input and 8
+     * weekly SRIs in 180 days, scaled to the days there are but never under the first [EARLY_DAYS].
+     */
+    public fun needs(asOf: LocalDate, h: History): Map<Need, Pair<Int, Int>> {
         val last = asOf.minusDays(1)
         val first = asOf.minusDays(WINDOW_DAYS)
-        val age = java.time.temporal.ChronoUnit.DAYS.between(dob, asOf) / 365.2425
-        if (age < 20 || age >= 80) return withheld("bioage_age_range")
-        fun <V> inWindow(m: Map<LocalDate, V>) = m.filterKeys { it in first..last }
-        val r = inWindow(rhr)
-        val s = inWindow(wornSteps)
-        val n = inWindow(nights)
-        val since = (r.keys + s.keys + n.keys).minOrNull() ?: return withheld("bioage_too_early")
-        val span = java.time.temporal.ChronoUnit.DAYS.between(since, asOf)
-        if (span < EARLY_DAYS) return withheld("bioage_too_early")
-        // Half the window's days for each daily input, 8 weekly SRIs in 180 days; scaled while early.
-        fun need(full: Int) = ceil(full * span.toDouble() / WINDOW_DAYS).toInt()
-        // One SRI a week: the latest in each 7-day block counted back from the window's end.
-        val weekly = n.entries.filter { it.value.sri != null }.groupBy { java.time.temporal.ChronoUnit.DAYS.between(it.key, last) / 7 }
-            .values.map { week -> week.maxBy { it.key }.value.sri!! }
-        when {
-            r.size < need(90) -> return withheld("bioage_few_nights")
-            s.size < need(90) -> return withheld("bioage_few_step_days")
-            weekly.size < need(8) -> return withheld("bioage_few_weeks")
-            n.size < need(90) -> return withheld("bioage_few_sleeps")
-        }
-        val weeks = span / 7.0
-        val inputs = Inputs(
-            age, sex, Robust.median(r.values.toList()), s.values.average(), weekly.average(), n.values.map { it.asleepMin }.average(),
-            inWindow(strengthMin).values.sum() / weeks,
+        val span = h.since(first, last)?.let { between(it, asOf) } ?: 0
+        fun need(full: Int) = ceil(full * maxOf(span, EARLY_DAYS).toDouble() / WINDOW_DAYS).toInt()
+        fun have(m: Map<LocalDate, *>) = m.keys.count { it in first..last }
+        return linkedMapOf(
+            Need.DAYS to (minOf(span, EARLY_DAYS).toInt() to EARLY_DAYS.toInt()),
+            Need.NIGHTS to (have(h.rhr) to need(90)),
+            Need.STEP_DAYS to (have(h.wornSteps) to need(90)),
+            Need.SRI_WEEKS to (weeklySri(h.nights.filterKeys { it in first..last }, last).size to need(8)),
+            Need.SLEEPS to (have(h.nights) to need(90)),
         )
+    }
+
+    private val SHORT_OF = mapOf(
+        Need.DAYS to "bioage_too_early", Need.NIGHTS to "bioage_few_nights", Need.STEP_DAYS to "bioage_few_step_days",
+        Need.SRI_WEEKS to "bioage_few_weeks", Need.SLEEPS to "bioage_few_sleeps",
+    )
+
+    /**
+     * The estimate as of [asOf], from the [WINDOW_DAYS] complete days before it. With under
+     * [WINDOW_DAYS] of data but at least [EARLY_DAYS] it is "early": the rules scale to the days
+     * there are and the range widens.
+     */
+    public fun asOf(asOf: LocalDate, dob: LocalDate?, sex: String?, h: History): Card<Estimate> {
+        if (dob == null || (sex != "male" && sex != "female")) return withheld("bioage_needs_profile")
+        val age = between(dob, asOf) / 365.2425
+        if (age < 20 || age >= 80) return withheld("bioage_age_range")
+        needs(asOf, h).entries.firstOrNull { (_, n) -> n.first < n.second }?.let { return withheld(SHORT_OF.getValue(it.key)) }
+        val inputs = figures(asOf, WINDOW_DAYS, h).inputs(age, sex) ?: return withheld("bioage_too_early")
+        val span = between(h.since(asOf.minusDays(WINDOW_DAYS), asOf.minusDays(1))!!, asOf)
         return Card.Shown(estimate(inputs, early = span < WINDOW_DAYS))
+    }
+
+    /**
+     * The age the last [RECENT_DAYS] alone would give, were they kept up: [firm]'s formula over their
+     * figures, always with the early range. Null while they are most of what [firm] is made of (under
+     * eight weeks of data), or with under half of their nights or worn days, or fewer than 2 SRIs.
+     */
+    public fun recent(asOf: LocalDate, firm: Estimate, h: History): Estimate? {
+        val last = asOf.minusDays(1)
+        val first = asOf.minusDays(RECENT_DAYS)
+        val since = h.since(asOf.minusDays(WINDOW_DAYS), last) ?: return null
+        fun few(m: Map<LocalDate, *>) = m.keys.count { it in first..last } < RECENT_DAYS / 2
+        if (between(since, asOf) < 2 * RECENT_DAYS || few(h.rhr) || few(h.wornSteps) || few(h.nights)) return null
+        if (weeklySri(h.nights.filterKeys { it in first..last }, last).size < 2) return null
+        return figures(asOf, RECENT_DAYS, h).inputs(firm.chronological, firm.inputs.sex)?.let { estimate(it, early = true) }
     }
 }

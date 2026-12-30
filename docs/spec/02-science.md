@@ -283,23 +283,32 @@ c_steps    Paluch 2022 age-specific curves (ln HR joined linearly), minus their 
 c_sri      Windred 2024 duration-adjusted quintiles: SRI 68.2 +2.71 · 75.1 +0.68 · 80.9 0 ·
              85.2 −0.43 · 89.4 −0.57, linear, flat outside
 c_sleep    Yuan 2024 device sleep, penalty only: 270 min +9.17 · 330 +2.12 · 390+ 0, then 0…+4
-c_strength Momma 2022 RR by min/week (40 min: 0.83), credit only, 0 from 140 min
+c_strength Zhang 2026 HR by min/week: 0 1 · 12 0.95 · 42 0.91 · 72 0.91 · 102+ 0.90 (ln joined linearly);
+             credit only, and held from 102 on: more never takes it back (D55)
 c_vo2      0.5 × ln(0.87)/G × (VO₂max − FRIEND P50)/3.5, ±2; only an exercise-based estimate,
              which Ridge doesn't have: the term is left out (= the median). Jurca is not used.
 inputs, from the 180 complete days before the day:
   rhr_daily nights; steps_total on days cardio_load saw ≥ 600 waking HR minutes (10 h worn);
   one SRI a week (the latest night's sri in each 7-day block back from the window's end);
-  mean tst_min of main nights; strap workouts of sport 52 (strength) or 50 (core), min/week
+  mean tst_min of main nights; strength min/week: openGym sessions (start to end less timed cardio
+  sets, only with a weight set done) + strap workouts of sport 52 (strength) or 50 (core) outside them
 withhold: no date of birth or sex (bioage_needs_profile); age outside 20–79; under 30 days of
   data (bioage_too_early); fewer than 90 rhr nights, 90 worn step days, 8 weekly SRIs or 90 main
   nights in 180 days (each scaled to the days there are while under 180: "early")
 band: each term at its band's ends (RHR: the CI's slopes; steps, SRI, sleep: ±50 % after limits;
   strength: the curve's CI), summed, shrunk, capped, then widened to ±2 y (±4 y early)
+last 4 weeks (D55): the same formula over the last 28 complete days, always with the early band; left out
+  under 56 days of data, 14 rhr nights, 14 worn step days, 14 main nights or 2 weekly SRIs in them
+to gain: shown age now − shown age with the habit at its best (9,000 steps, SRI 85, 6 h 30 m, 102 min of
+  strength), the shared limits counted; from the last 4 weeks' figures
 ```
-Shown in whole years as a range ("34–38"), "about N years younger/older than A", each habit as
-"adds / takes off about N years" (S × c) with its figure and target (8,000–10,000 steps, at
-least 6 h 30 m asleep, 40 min of strength a week), and a trend of the estimate as of each of the
-last 12 weeks. Ridge's nightly low (the lowest 5-minute mean) sits a little under OpenStrap's
+Strength's points are the groups' mean minutes in Zhang et al. 2026 (Table 1; HRs from Table 2, the model
+that allows for aerobic activity). The two top groups (90–119 min 0.87, 0.81–0.95; 120 and over, mean 204,
+0.92, 0.86–0.98) overlap and are pooled by inverse variance: 0.90 (0.855–0.946).
+Shown in whole years as a range ("34–38"), "about N years younger/older", beside the age the last 4
+weeks would give; the habit with most to gain; each habit's last 4 weeks against its six months and
+target (8,000–10,000 steps, SRI 85, at least 6 h 30 m asleep, 40 min of strength a week or more), with
+what it adds or takes off (S × c). A habit opens its 26 weeks, its curve and what was counted. Ridge's nightly low (the lowest 5-minute mean) sits a little under OpenStrap's
 lowest 30 minutes, so the resting-HR term leans slightly young. Not taken: pace of aging, the
 beta-blocker and pregnancy withholding (Ridge records neither). Source:
 biological_age_estimate (Probable), and the papers above.
